@@ -1,0 +1,16 @@
+en-ko.json — 영한 사전 데이터
+
+이 파일은 npm 패키지 @langle/en-ko (https://github.com/stkhat/langle) 의 데이터를
+이 앱에서 쓰기 좋게 줄인 것입니다 (한 단어 표제어만, 뜻 최대 3개, 영어 풀이 제거).
+
+라이선스: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0)
+https://creativecommons.org/licenses/by-sa/4.0/
+
+원본 출처:
+- English Wiktionary (영어 표제어의 한국어 번역표), kaikki.org / wiktextract 추출 — Wiktionary 기여자들, CC BY-SA 4.0
+- Korean Wiktionary (위키낱말사전) 영어 표제어 — 기여자들, CC BY-SA 4.0
+- English Wiktionary 한국어 표제어 — 기여자들, CC BY-SA 4.0
+- Wikidata — CC0 1.0
+- 일부 뜻과 뜻 순서는 AI(Claude)가 작성 (Langle 프로젝트)
+
+변환 스크립트: scripts/build_dict.py

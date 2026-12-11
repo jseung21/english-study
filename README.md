@@ -77,3 +77,9 @@ values ('<book-id>', '제목', '저자', '레벨', '소개', <쪽수>, <단어 �
 - 「5000번 소리내어 말했다」 각 일차 앞의 설명 페이지(핵심 설명·표·단어 예습)를 원본 이미지로 보여줍니다. 말하기 화면의 **📘 이 일차 설명 보기** 버튼을 누르면 됩니다.
 - 저작권 보호: 이미지는 `private-assets/lessons/<일차>-<n>.bin`에 **AES-256-GCM으로 암호화**되어 있고, 로그인한 사용자만 `/api/lesson-image?day=&n=`를 통해 복호화된 이미지를 받습니다. 키는 Vercel 환경변수 `LESSON_KEY`(sensitive)에만 있고 저장소에는 없습니다.
 - 일차별 페이지 수는 `src/lib/lessonManifest.json`에 있습니다.
+
+## 영한 사전 (책읽기 단어 뜻)
+
+- 책에서 단어를 누르면 `public/dict/en-ko.json` 사전에서 뜻이 **바로** 표시됩니다 (AI 호출 없음). 변화형(looked, went, bulldozing 등)은 원형으로 찾아 줍니다 (`src/lib/dict.ts`).
+- 문장 속 정확한 뜻이 필요하면 그 아래 "🤖 이 문장에서의 뜻 보기"(AI)를 누르면 됩니다.
+- 데이터: [@langle/en-ko](https://github.com/stkhat/langle) (Wiktionary 기반, **CC BY-SA 4.0**) → `scripts/build_dict.py` 로 축약. 라이선스·출처는 `public/dict/LICENSE.txt`.

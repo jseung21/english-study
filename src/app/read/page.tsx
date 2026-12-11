@@ -7,6 +7,7 @@ import { supabase } from "@/lib/supabase";
 import { todaySeoul } from "@/lib/date";
 import { speak, stopSpeaking } from "@/lib/speech";
 import { loadEbook } from "@/lib/library";
+import { loadDict, lookupWord, type DictResult } from "@/lib/dict";
 import type { Book, EbookContent, LibraryBook } from "@/lib/types";
 
 type Def = { lemma: string; pos: string; meaning: string; sentence_ko: string };
@@ -101,6 +102,12 @@ export default function ReaderPage() {
       setSaved(new Set((v ?? []).map((x) => x.word.toLowerCase())));
     })();
   }, [me.userId]);
+
+  // 사전은 첫 단어를 누르기 전에 미리 받아 둔다
+  useEffect(() => {
+    const t = setTimeout(() => loadDict().catch(() => {}), 1500);
+    return () => clearTimeout(t);
+  }, []);
 
   useEffect(() => {
     try {
@@ -505,9 +512,26 @@ function WordSheet({
   const [err, setErr] = useState<string | null>(null);
   const [meaning, setMeaning] = useState(def?.meaning ?? "");
   const [done, setDone] = useState(isSaved);
+  const [dict, setDict] = useState<DictResult | null | undefined>(undefined); // undefined = 찾는 중
+  const meaningTouched = useRef(!!def);
 
   useEffect(() => {
     speak(sel.word, 0.85);
+  }, [sel.word]);
+
+  // 사전 뜻은 바로 표시 (AI 없이)
+  useEffect(() => {
+    let alive = true;
+    lookupWord(sel.word)
+      .then((r) => {
+        if (!alive) return;
+        setDict(r);
+        if (r && !meaningTouched.current) setMeaning(r.senses.slice(0, 2).map((x) => x.ko).join("; "));
+      })
+      .catch(() => alive && setDict(null));
+    return () => {
+      alive = false;
+    };
   }, [sel.word]);
 
   async function lookup() {
@@ -524,6 +548,7 @@ function WordSheet({
       if (!res.ok) throw new Error(j.error ?? "실패");
       defCache.set(key, j);
       setDef(j);
+      meaningTouched.current = true;
       setMeaning(j.meaning);
     } catch (e) {
       setErr((e as Error).message);
@@ -532,7 +557,7 @@ function WordSheet({
   }
 
   async function save() {
-    const word = (def?.lemma || sel.word).trim();
+    const word = (def?.lemma || dict?.lemma || sel.word).trim();
     const { error } = await supabase()
       .from("vocab")
       .insert({ word, meaning: meaning.trim() || null, example: sel.sentence, source: "book", book_id: bookId });
@@ -547,18 +572,44 @@ function WordSheet({
       <div className="w-full sm:max-w-md bg-white text-slate-800 rounded-t-2xl sm:rounded-2xl p-5 space-y-3 shadow-xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center gap-2">
           <span className="text-2xl font-bold">{sel.word}</span>
-          {def && def.lemma.toLowerCase() !== sel.word.toLowerCase() && <span className="text-sm text-slate-500">← {def.lemma}</span>}
-          {def && <span className="chip">{def.pos}</span>}
-          <button className="btn btn-sm ml-auto" onClick={() => speak(def?.lemma || sel.word, 0.85)}>
+          {(() => {
+            const lemma = def?.lemma || dict?.lemma;
+            return lemma && lemma.toLowerCase() !== sel.word.toLowerCase() ? <span className="text-sm text-slate-500">← 원형 {lemma}</span> : null;
+          })()}
+          <button className="btn btn-sm ml-auto" onClick={() => speak(def?.lemma || dict?.lemma || sel.word, 0.85)}>
             🔊
           </button>
           <button className="text-xl px-1" onClick={onClose}>
             ✕
           </button>
         </div>
+        {/* 사전 뜻 */}
+        <div className="rounded-xl bg-slate-50 p-3">
+          <div className="flex items-center text-[11px] text-slate-400 mb-1">
+            📖 사전
+            <a className="ml-auto underline-offset-2 hover:underline" href="https://en.wiktionary.org/" target="_blank" rel="noreferrer">
+              Wiktionary · CC BY-SA
+            </a>
+          </div>
+          {dict === undefined ? (
+            <div className="text-sm text-slate-400">찾는 중…</div>
+          ) : dict ? (
+            <ol className="space-y-1">
+              {dict.senses.map((x, i) => (
+                <li key={i} className="flex gap-2 text-[15px] leading-snug">
+                  {x.pos && <span className="shrink-0 rounded bg-white px-1.5 py-0.5 text-[11px] text-slate-500 ring-1 ring-slate-200">{x.pos}</span>}
+                  <span>{x.ko}</span>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <div className="text-sm text-slate-500">사전에 없는 단어예요. 아래 버튼으로 문장 속 뜻을 확인해 보세요.</div>
+          )}
+        </div>
         <p className="text-sm text-slate-500 italic">“{sel.sentence}”</p>
         {def ? (
           <div className="rounded-xl bg-amber-50 p-3 space-y-1">
+            <div className="text-[11px] text-amber-700">🤖 이 문장에서의 뜻{def.pos ? ` · ${def.pos}` : ""}</div>
             <div className="font-semibold">{def.meaning}</div>
             <div className="text-sm text-slate-600">{def.sentence_ko}</div>
           </div>
@@ -572,7 +623,15 @@ function WordSheet({
           <p className="text-sm text-emerald-700 text-center">✓ 단어장에 담겨 있어요</p>
         ) : (
           <div className="flex gap-2">
-            <input className="input" placeholder="뜻 (직접 입력 가능)" value={meaning} onChange={(e) => setMeaning(e.target.value)} />
+            <input
+              className="input"
+              placeholder="뜻 (직접 입력 가능)"
+              value={meaning}
+              onChange={(e) => {
+                meaningTouched.current = true;
+                setMeaning(e.target.value);
+              }}
+            />
             <button className="btn-primary shrink-0" onClick={save}>
               + 단어장
             </button>
