@@ -6,6 +6,7 @@ export type Profile = {
   speak_repeat_target: number;
   daily_reading_minutes: number;
   role: "member" | "admin";
+  is_admin: boolean;
   created_at: string;
 };
 

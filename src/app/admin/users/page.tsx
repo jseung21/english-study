@@ -49,7 +49,7 @@ export default function AdminUsers() {
 
       <Summary m={m} total={data.totalSentences} />
 
-      <div className="flex gap-1 border-b border-slate-200">
+      <div className="flex gap-1 border-b border-slate-200 overflow-x-auto">
         {(
           [
             ["speak", "🗣️ 말하기"],
@@ -61,7 +61,7 @@ export default function AdminUsers() {
           <button
             key={k}
             onClick={() => setTab(k)}
-            className={`px-4 py-2 text-sm -mb-px border-b-2 ${tab === k ? "border-emerald-600 text-emerald-700 font-semibold" : "border-transparent text-slate-500"}`}
+            className={`px-3 sm:px-4 py-2 text-sm -mb-px border-b-2 whitespace-nowrap ${tab === k ? "border-emerald-600 text-emerald-700 font-semibold" : "border-transparent text-slate-500"}`}
           >
             {l}
           </button>
@@ -140,7 +140,7 @@ function SpeakTab({ m, data }: { m: MemberStats; data: AdminData }) {
       <section className="card p-5">
         <div className="flex items-center justify-between mb-3">
           <h3 className="font-semibold">90일 진행 현황</h3>
-          <span className="text-xs text-slate-500">진할수록 많이 완료 · 노란 테두리 = 오늘 추천 일차</span>
+          <span className="hidden sm:inline text-xs text-slate-500">진할수록 많이 완료 · 노란 테두리 = 오늘 추천 일차</span>
         </div>
         <DayGrid ratio={m.dayRatio} recommended={m.recommendedDay} titles={data.dayTitles} color={m.color} />
       </section>

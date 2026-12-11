@@ -13,6 +13,7 @@ type ProgMap = Record<number, SpeakProgress>;
 export default function SpeakPage() {
   const me = useMe();
   const target = me.speak_repeat_target;
+  const uid = me.userId;
   const recommendedDay = Math.min(90, Math.max(1, diffDays(todaySeoul(), me.speak_start_date) + 1));
 
   const [days, setDays] = useState<SpeakDay[]>([]);
@@ -52,7 +53,7 @@ export default function SpeakPage() {
         sb.from("speak_days").select("day,title,explanation,vocab").order("day"),
         fetchAll<{ id: number; day: number }>((a, b) => sb.from("speak_sentences").select("id,day").order("id").range(a, b)),
         fetchAll<SpeakProgress>((a, b) =>
-          sb.from("speak_progress").select("sentence_id,read_count,starred,last_read_at").order("sentence_id").range(a, b),
+          sb.from("speak_progress").select("sentence_id,read_count,starred,last_read_at").eq("user_id", uid).order("sentence_id").range(a, b),
         ),
       ]);
       setDays((d as SpeakDay[]) ?? []);
@@ -64,7 +65,7 @@ export default function SpeakPage() {
       setProg(pm);
       setLoading(false);
     })();
-  }, []);
+  }, [uid]);
 
   // 선택한 일차 문장
   useEffect(() => {

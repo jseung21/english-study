@@ -21,12 +21,12 @@ export default function BooksPage() {
   const load = useCallback(async () => {
     const sb = supabase();
     const [{ data }, { data: logs }] = await Promise.all([
-      sb.from("books").select("*").order("created_at", { ascending: false }),
-      sb.from("reading_logs").select("minutes").eq("log_date", todaySeoul()),
+      sb.from("books").select("*").eq("user_id", me.userId).order("created_at", { ascending: false }),
+      sb.from("reading_logs").select("minutes").eq("user_id", me.userId).eq("log_date", todaySeoul()),
     ]);
     setBooks((data as Book[]) ?? []);
     setTodayMin((logs ?? []).reduce((s, l) => s + l.minutes, 0));
-  }, []);
+  }, [me.userId]);
 
   useEffect(() => {
     load();
@@ -402,6 +402,7 @@ function BookDetail({ book, onBack, onChange }: { book: Book; onBack: () => void
 }
 
 function VocabPanel({ books }: { books: Book[] }) {
+  const uid = useMe().userId;
   const [words, setWords] = useState<Vocab[]>([]);
   const [mode, setMode] = useState<"list" | "card">("list");
   const [hideMastered, setHideMastered] = useState(true);
@@ -410,9 +411,9 @@ function VocabPanel({ books }: { books: Book[] }) {
   const [w, setW] = useState({ word: "", meaning: "", example: "" });
 
   const load = useCallback(async () => {
-    const { data } = await supabase().from("vocab").select("*").order("created_at", { ascending: false });
+    const { data } = await supabase().from("vocab").select("*").eq("user_id", uid).order("created_at", { ascending: false });
     setWords((data as Vocab[]) ?? []);
-  }, []);
+  }, [uid]);
   useEffect(() => {
     load();
   }, [load]);

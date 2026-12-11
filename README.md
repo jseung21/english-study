@@ -22,13 +22,18 @@ src/lib/            supabase, auth, speech(TTS/STT), date, types
 supabase/migrations DB 스키마
 ```
 
-## 관리자 계정
+## 관리자 권한
 
-관리자는 학습자 3명 제한에 포함되지 않는 별도 계정입니다. Supabase SQL Editor에서 이메일을 등록한 뒤 그 이메일로 앱에서 가입하면 관리자 권한이 부여됩니다.
+두 가지 방식이 있습니다. 현재는 학습자 계정 1개(jaeseung.p@gmail.com)에 관리자 권한이 부여되어 있습니다.
 
-```sql
-insert into public.admin_emails(email) values ('admin@example.com');
-```
+- **학습자 겸 관리자** — 학습 메뉴는 그대로, 상단에 별도 '🛡️ 관리자 메뉴' 줄이 보입니다.
+  ```sql
+  update public.profiles p set is_admin = true from auth.users u where u.id = p.id and lower(u.email) = 'someone@example.com';
+  ```
+- **관리 전용 계정** — 학습자 3명 제한에 포함되지 않고 관리 화면만 보입니다. 이메일을 먼저 등록한 뒤 그 이메일로 가입하세요.
+  ```sql
+  insert into public.admin_emails(email) values ('admin@example.com');
+  ```
 
 관리자는 모든 학습자의 기록을 볼 수 있지만 수정할 수는 없습니다. 본인 role은 앱에서 바꿀 수 없습니다.
 

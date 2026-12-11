@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { useMe } from "@/lib/auth";
 import { addDays, formatKo, todaySeoul, wordCount } from "@/lib/date";
 import { speak } from "@/lib/speech";
 import type { DiaryEntry, DiaryFeedback } from "@/lib/types";
@@ -27,6 +28,7 @@ const PROMPTS = [
 ];
 
 export default function DiaryPage() {
+  const uid = useMe().userId;
   const today = todaySeoul();
   const [month, setMonth] = useState(today.slice(0, 7));
   const [date, setDate] = useState(today);
@@ -44,12 +46,13 @@ export default function DiaryPage() {
     const { data } = await supabase()
       .from("diary_entries")
       .select("entry_date,word_count,mood,feedback_at")
+      .eq("user_id", uid)
       .gte("entry_date", start)
       .lt("entry_date", end);
     const m: typeof entries = {};
     (data ?? []).forEach((e) => (m[e.entry_date] = e));
     setEntries(m);
-  }, [month]);
+  }, [month, uid]);
 
   useEffect(() => {
     loadMonth();
@@ -59,6 +62,7 @@ export default function DiaryPage() {
     supabase()
       .from("diary_entries")
       .select("*")
+      .eq("user_id", uid)
       .eq("entry_date", date)
       .maybeSingle()
       .then(({ data }) => {
@@ -67,7 +71,7 @@ export default function DiaryPage() {
         setForm({ title: e?.title ?? "", content: e?.content ?? "", mood: e?.mood ?? "" });
         setDirty(false);
       });
-  }, [date]);
+  }, [date, uid]);
 
   const wc = useMemo(() => wordCount(form.content), [form.content]);
 

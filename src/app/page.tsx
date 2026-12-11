@@ -17,6 +17,7 @@ export default function Dashboard() {
   const [dayInfo, setDayInfo] = useState<{ title: string; total: number; done: number } | null>(null);
   const [readingNow, setReadingNow] = useState<{ title: string; current_page: number; total_pages: number | null }[]>([]);
 
+  const uid = me.userId;
   const currentDay = Math.min(90, Math.max(1, diffDays(today, me.speak_start_date) + 1));
 
   useEffect(() => {
@@ -24,11 +25,11 @@ export default function Dashboard() {
     const since = addDays(today, -83);
     (async () => {
       const [sp, rl, de, fam, books] = await Promise.all([
-        sb.from("speak_daily").select("log_date,reads").gte("log_date", since),
-        sb.from("reading_logs").select("log_date,minutes").gte("log_date", since),
-        sb.from("diary_entries").select("entry_date,word_count").gte("entry_date", since),
+        sb.from("speak_daily").select("log_date,reads").eq("user_id", uid).gte("log_date", since),
+        sb.from("reading_logs").select("log_date,minutes").eq("user_id", uid).gte("log_date", since),
+        sb.from("diary_entries").select("entry_date,word_count").eq("user_id", uid).gte("entry_date", since),
         sb.rpc("family_summary"),
-        sb.from("books").select("title,current_page,total_pages").eq("status", "reading").order("created_at", { ascending: false }).limit(3),
+        sb.from("books").select("title,current_page,total_pages").eq("user_id", uid).eq("status", "reading").order("created_at", { ascending: false }).limit(3),
       ]);
       const act: Record<string, DayActivity> = {};
       const get = (d: string) => (act[d] ??= { speak: 0, reading: 0, diary: false });
@@ -41,7 +42,7 @@ export default function Dashboard() {
       setFamily((fam.data as FamilyRow[]) ?? []);
       setReadingNow(books.data ?? []);
     })();
-  }, [today]);
+  }, [today, uid]);
 
   useEffect(() => {
     const sb = supabase();
@@ -53,12 +54,12 @@ export default function Dashboard() {
       const ids = (sents ?? []).map((s) => s.id);
       let done = 0;
       if (ids.length) {
-        const { data: prog } = await sb.from("speak_progress").select("read_count").in("sentence_id", ids);
+        const { data: prog } = await sb.from("speak_progress").select("read_count").eq("user_id", uid).in("sentence_id", ids);
         done = (prog ?? []).filter((p) => p.read_count >= me.speak_repeat_target).length;
       }
       setDayInfo(day ? { title: day.title, total: ids.length, done } : null);
     })();
-  }, [currentDay, me.speak_repeat_target]);
+  }, [currentDay, me.speak_repeat_target, uid]);
 
   const t = activity[today] ?? { speak: 0, reading: 0, diary: false };
   const activeSet = useMemo(
