@@ -92,3 +92,47 @@ export default function LessonViewer({ day, title, onClose }: { day: number; tit
     </div>
   );
 }
+
+/** 화면 안에 펼쳐 보여주는 회차 설명 페이지 (펼칠 때 불러옴) */
+export function LessonPages({ day }: { day: number }) {
+  const count = lessonPageCount(day);
+  const [urls, setUrls] = useState<(string | null)[]>(() => Array(count).fill(null));
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setUrls(Array(count).fill(null));
+    setErr(null);
+    (async () => {
+      for (let n = 1; n <= count; n++) {
+        try {
+          const u = await loadImage(day, n);
+          if (!alive) return;
+          setUrls((arr) => arr.map((x, i) => (i === n - 1 ? u : x)));
+        } catch (e) {
+          if (alive) setErr((e as Error).message);
+          return;
+        }
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [day, count]);
+
+  return (
+    <div className="space-y-3">
+      {urls.map((u, i) =>
+        u ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img key={i} src={u} alt={`${day}일차 설명 ${i + 1}쪽`} className="w-full max-w-3xl mx-auto block rounded-lg border border-slate-200 bg-white" />
+        ) : (
+          <div key={i} className="w-full max-w-3xl mx-auto aspect-[1031/1200] rounded-lg bg-slate-100 flex items-center justify-center text-sm text-slate-400">
+            {err ? err : `${i + 1}/${count}쪽 불러오는 중…`}
+          </div>
+        ),
+      )}
+      <p className="text-center text-[11px] text-slate-400">「5000번 소리내어 말했다」 교재 원본 페이지 · 가족 학습용</p>
+    </div>
+  );
+}

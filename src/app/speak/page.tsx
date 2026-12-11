@@ -8,7 +8,7 @@ import { diffDays, formatKo, todaySeoul } from "@/lib/date";
 import { canRecognize, compareSpeech, listenOnce, speak, stopSpeaking } from "@/lib/speech";
 import type { SpeakDay, SpeakProgress, SpeakSentence } from "@/lib/types";
 import SpeakTest, { type TestResult } from "@/components/SpeakTest";
-import LessonViewer, { lessonPageCount } from "@/components/LessonViewer";
+import { LessonPages, lessonPageCount } from "@/components/LessonViewer";
 
 type ProgMap = Record<number, SpeakProgress>;
 
@@ -32,6 +32,10 @@ export default function SpeakPage() {
   const [focus, setFocus] = useState<number | null>(null);
   const [testing, setTesting] = useState(false);
   const [showLesson, setShowLesson] = useState(false);
+  // 다른 일차로 넘어가면 설명은 접어 둔다
+  useEffect(() => {
+    setShowLesson(false);
+  }, [day]);
   const [tests, setTests] = useState<Record<number, TestResult[]>>({});
   const [loading, setLoading] = useState(true);
 
@@ -214,21 +218,38 @@ export default function SpeakPage() {
         )}
 
         {lessonPageCount(day) > 0 && (
-          <button
-            onClick={() => setShowLesson(true)}
-            className={`mt-4 w-full flex items-center gap-3 rounded-xl border px-4 py-3 text-left transition ${
-              stat.ratio === 0 ? "border-sky-300 bg-sky-50 hover:bg-sky-100" : "border-slate-200 bg-slate-50 hover:bg-slate-100"
+          <div
+            className={`mt-4 rounded-xl border transition ${
+              showLesson ? "border-sky-200 bg-white" : stat.ratio === 0 ? "border-sky-300 bg-sky-50" : "border-slate-200 bg-slate-50"
             }`}
           >
-            <span className="text-2xl">📘</span>
-            <span className="flex-1">
-              <span className="block font-semibold text-slate-800">이 일차 설명 보기</span>
-              <span className="block text-xs text-slate-500">
-                {stat.ratio === 0 ? "문장 연습 전에 먼저 읽어 보세요 · " : ""}교재 원본 {lessonPageCount(day)}쪽 (핵심 설명 · 표 · 단어 예습)
+            <button
+              onClick={() => setShowLesson((v) => !v)}
+              aria-expanded={showLesson}
+              className={`w-full flex items-center gap-3 px-4 py-3 text-left rounded-xl ${showLesson ? "hover:bg-sky-50/60" : "hover:bg-black/[0.03]"}`}
+            >
+              <span className="text-2xl">📘</span>
+              <span className="flex-1">
+                <span className="block font-semibold text-slate-800">이번 회차 내용 설명</span>
+                <span className="block text-xs text-slate-500">
+                  {showLesson
+                    ? "다시 누르면 접혀요"
+                    : `${stat.ratio === 0 ? "문장 연습 전에 먼저 읽어 보세요 · " : ""}교재 원본 ${lessonPageCount(day)}쪽 (핵심 설명 · 표 · 단어 예습)`}
+                </span>
               </span>
-            </span>
-            <span className="text-slate-400">›</span>
-          </button>
+              <span className={`text-slate-400 transition-transform ${showLesson ? "rotate-180" : ""}`}>▾</span>
+            </button>
+            {showLesson && (
+              <div className="px-3 sm:px-4 pb-4 pt-1 border-t border-sky-100">
+                <div className="pt-3">
+                  <LessonPages day={day} />
+                </div>
+                <button className="mt-3 w-full rounded-lg py-2 text-sm text-sky-700 hover:bg-sky-50" onClick={() => setShowLesson(false)}>
+                  ▲ 설명 접기
+                </button>
+              </div>
+            )}
+          </div>
         )}
 
         {(dayMeta?.explanation || dayMeta?.vocab) && (
@@ -303,7 +324,6 @@ export default function SpeakPage() {
         )}
       </section>
 
-      {showLesson && <LessonViewer day={day} title={dayMeta?.title ?? ""} onClose={() => setShowLesson(false)} />}
 
       {testing && (
         <SpeakTest
