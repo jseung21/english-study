@@ -21,6 +21,7 @@ export default function BooksPage() {
   const [filter, setFilter] = useState<Book["status"]>("reading");
   const [adding, setAdding] = useState(false);
   const [todayMin, setTodayMin] = useState(0);
+  const [intro, setIntro] = useState<Record<string, string>>({}); // 도서관 책 소개 (library_book_id → description)
 
   const load = useCallback(async () => {
     const sb = supabase();
@@ -28,8 +29,14 @@ export default function BooksPage() {
       sb.from("books").select("*").eq("user_id", me.userId).order("created_at", { ascending: false }),
       sb.from("reading_logs").select("minutes").eq("user_id", me.userId).eq("log_date", todaySeoul()),
     ]);
-    setBooks((data as Book[]) ?? []);
+    const list = (data as Book[]) ?? [];
+    setBooks(list);
     setTodayMin((logs ?? []).reduce((s, l) => s + l.minutes, 0));
+    const libIds = [...new Set(list.map((b) => b.library_book_id).filter((x): x is string => !!x))];
+    if (libIds.length) {
+      const { data: libs } = await sb.from("library_books").select("id,description").in("id", libIds);
+      setIntro(Object.fromEntries((libs ?? []).filter((l) => l.description).map((l) => [l.id, l.description as string])));
+    }
   }, [me.userId]);
 
   useEffect(() => {
@@ -65,7 +72,7 @@ export default function BooksPage() {
       ) : tab === "vocab" ? (
         <VocabPanel books={books} />
       ) : book ? (
-        <BookDetail book={book} onBack={() => setSelected(null)} onChange={load} />
+        <BookDetail book={book} intro={book.library_book_id ? intro[book.library_book_id] : undefined} onBack={() => setSelected(null)} onChange={load} />
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2">
@@ -113,6 +120,9 @@ export default function BooksPage() {
                     <div className="text-xs text-slate-500 mt-2">{b.current_page}쪽까지 읽음</div>
                   )}
                   {b.status === "done" && b.rating && <div className="text-sm mt-1">{"★".repeat(b.rating)}</div>}
+                  {b.library_book_id && intro[b.library_book_id] && (
+                    <p className="text-xs text-slate-600 mt-2 leading-relaxed line-clamp-3">{intro[b.library_book_id]}</p>
+                  )}
                   {b.library_book_id && <div className="chip mt-2 bg-emerald-50 text-emerald-700">📖 앱에서 읽기</div>}
                 </button>
               );
@@ -195,7 +205,7 @@ function AddBook({ onDone }: { onDone: (id?: string) => void }) {
   );
 }
 
-function BookDetail({ book, onBack, onChange }: { book: Book; onBack: () => void; onChange: () => void }) {
+function BookDetail({ book, intro, onBack, onChange }: { book: Book; intro?: string; onBack: () => void; onChange: () => void }) {
   const [logs, setLogs] = useState<ReadingLog[]>([]);
   const [words, setWords] = useState<Vocab[]>([]);
   const [log, setLog] = useState({ log_date: todaySeoul(), page_to: "", minutes: "", memo: "" });
@@ -301,6 +311,7 @@ function BookDetail({ book, onBack, onChange }: { book: Book; onBack: () => void
             <p className="text-sm text-slate-500">
               {book.author ?? "저자 미상"} {book.level && `· ${book.level}`}
             </p>
+            {intro && <p className="mt-2 max-w-2xl text-sm text-slate-600 leading-relaxed whitespace-pre-line">{intro}</p>}
             {book.library_book_id && (
               <a href={`/read#${book.id}`} className="btn-primary mt-3">
                 📖 {book.current_page > 1 ? `${book.current_page}쪽부터 이어 읽기` : "읽기 시작"}
