@@ -49,6 +49,8 @@ export async function POST(req: Request) {
     return Response.json(output as Def);
   } catch (e) {
     console.error("define error", e);
-    return Response.json({ error: "뜻을 가져오지 못했어요." }, { status: 502 });
+    const msg = (e as Error).message ?? "";
+    const setup = /customer_verification_required|credit card/i.test(msg);
+    return Response.json({ error: setup ? "AI 사용 설정이 아직 안 되어 있어요 (관리자 확인 필요)." : "뜻을 가져오지 못했어요." }, { status: 502 });
   }
 }
