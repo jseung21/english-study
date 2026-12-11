@@ -93,8 +93,8 @@ export async function POST(req: Request) {
   } catch (e) {
     console.error("diary-feedback error", e);
     const msg = (e as Error).message ?? "";
-    const hint = /customer_verification_required|credit card/i.test(msg + String((e as { cause?: unknown }).cause ?? ""))
-      ? " (AI 사용 설정이 아직 안 되어 있어요. 관리자: Vercel 대시보드 → AI Gateway에서 결제 카드를 등록해야 합니다)"
+    const hint = /customer_verification_required|credit card|free tier|top-up|RestrictedModels/i.test(msg + String((e as { cause?: unknown }).cause ?? ""))
+      ? " (AI 사용 설정이 아직 안 되어 있어요. 관리자: Vercel 대시보드 → AI Gateway에서 결제 카드 등록과 크레딧 충전이 필요합니다)"
       : /auth|credential|api key|oidc|401|403/i.test(msg)
       ? " (Vercel AI Gateway 인증 문제: Vercel 프로젝트에서 AI Gateway가 활성화되어 있는지 확인하세요)"
       : "";
