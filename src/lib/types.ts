@@ -58,7 +58,12 @@ export type LibraryBook = {
   total_pages: number;
   word_count: number | null;
   cover_url: string | null;
-  content_url: string;
+  content_url: string | null;
+  content_path: string | null;
+  cover_path: string | null;
+  uploaded_by: string | null;
+  chapter_count: number | null;
+  created_at: string;
 };
 
 export type EbookContent = {

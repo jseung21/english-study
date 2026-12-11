@@ -7,6 +7,8 @@ import { supabase } from "@/lib/supabase";
 import { formatKo, todaySeoul } from "@/lib/date";
 import { speak } from "@/lib/speech";
 import type { Book, LibraryBook, ReadingLog, Vocab } from "@/lib/types";
+import { coverUrls } from "@/lib/library";
+import EpubUpload from "@/components/EpubUpload";
 
 const STATUS: Record<Book["status"], string> = { reading: "읽는 중", done: "다 읽음", wish: "읽고 싶은 책" };
 
@@ -555,16 +557,30 @@ function VocabPanel({ books }: { books: Book[] }) {
 
 function LibraryPanel({ books, onChange }: { books: Book[]; onChange: () => void }) {
   const router = useRouter();
+  const me = useMe();
+  const canAdmin = me.is_admin || me.role === "admin";
   const [list, setList] = useState<LibraryBook[] | null>(null);
+  const [covers, setCovers] = useState<Record<string, string>>({});
+  const [names, setNames] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [query, setQuery] = useState("");
+
+  const loadList = useCallback(async () => {
+    const sb = supabase();
+    const [{ data }, { data: profs }] = await Promise.all([
+      sb.from("library_books").select("*").order("created_at", { ascending: false }),
+      sb.from("profiles").select("id,display_name"),
+    ]);
+    const l = (data as LibraryBook[]) ?? [];
+    setList(l);
+    setNames(Object.fromEntries((profs ?? []).map((p) => [p.id, p.display_name])));
+    setCovers(await coverUrls(l));
+  }, []);
 
   useEffect(() => {
-    supabase()
-      .from("library_books")
-      .select("*")
-      .order("created_at")
-      .then(({ data }) => setList((data as LibraryBook[]) ?? []));
-  }, []);
+    loadList();
+  }, [loadList]);
 
   async function open(lib: LibraryBook) {
     const mine = books.find((b) => b.library_book_id === lib.id);
@@ -590,31 +606,56 @@ function LibraryPanel({ books, onChange }: { books: Book[]; onChange: () => void
     router.push(`/read#${data.id}`);
   }
 
+  async function remove(lib: LibraryBook) {
+    if (!confirm(`'${lib.title}'을(를) 도서관에서 삭제할까요?\n가족 책장에 담긴 기록은 남지만, 앱에서 더 이상 읽을 수 없게 돼요.`)) return;
+    const sb = supabase();
+    const paths = [lib.content_path, lib.cover_path].filter((x): x is string => !!x);
+    if (paths.length) await sb.storage.from("ebooks").remove(paths);
+    const { error } = await sb.from("library_books").delete().eq("id", lib.id);
+    if (error) return alert("삭제 실패: " + error.message);
+    loadList();
+    onChange();
+  }
+
   if (!list) return <p className="text-slate-400">불러오는 중…</p>;
-  if (!list.length) return <div className="card p-8 text-center text-slate-500">아직 도서관에 책이 없어요.</div>;
+  const q = query.trim().toLowerCase();
+  const shown = q ? list.filter((l) => `${l.title} ${l.author ?? ""}`.toLowerCase().includes(q)) : list;
 
   return (
     <div className="space-y-3">
-      <p className="text-sm text-slate-500">앱에서 바로 읽을 수 있는 영어 원서예요. 읽는 동안 단어를 누르면 뜻을 볼 수 있고, 읽은 쪽수와 시간이 자동으로 기록돼요.</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="text-sm text-slate-500 flex-1 min-w-60">
+          앱에서 바로 읽는 영어 원서예요. 단어를 누르면 뜻을 볼 수 있고, 읽은 쪽수와 시간이 자동으로 기록돼요.
+        </p>
+        {list.length > 3 && <input className="input w-44" placeholder="🔍 제목·저자 검색" value={query} onChange={(e) => setQuery(e.target.value)} />}
+        <button className="btn-primary" onClick={() => setUploading(true)}>
+          📤 EPUB 올리기
+        </button>
+      </div>
+      {shown.length === 0 && <div className="card p-8 text-center text-slate-500">{q ? "검색 결과가 없어요." : "아직 도서관에 책이 없어요. EPUB을 올려 보세요."}</div>}
       <div className="grid gap-4 sm:grid-cols-2">
-        {list.map((lib) => {
+        {shown.map((lib) => {
           const mine = books.find((b) => b.library_book_id === lib.id);
           const pct = mine ? Math.round((mine.current_page / lib.total_pages) * 100) : 0;
+          const canDelete = canAdmin || (lib.uploaded_by && lib.uploaded_by === me.userId);
           return (
             <div key={lib.id} className="card p-4 flex gap-4">
-              {lib.cover_url ? (
+              {covers[lib.id] ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={lib.cover_url} alt="" className="w-24 h-32 object-cover rounded-lg shadow shrink-0" />
+                <img src={covers[lib.id]} alt="" className="w-24 h-32 object-cover rounded-lg shadow shrink-0" />
               ) : (
-                <div className="w-24 h-32 rounded-lg bg-slate-100 flex items-center justify-center text-3xl shrink-0">📕</div>
+                <div className="w-24 h-32 rounded-lg bg-gradient-to-br from-sky-100 to-indigo-100 flex items-center justify-center p-2 text-center text-xs font-semibold text-indigo-900 shrink-0">
+                  {lib.title}
+                </div>
               )}
               <div className="flex-1 min-w-0 flex flex-col">
                 <div className="font-bold leading-snug">{lib.title}</div>
                 <div className="text-sm text-slate-500">{lib.author}</div>
                 <div className="text-xs text-slate-400 mt-1">
-                  {lib.total_pages}쪽{lib.word_count ? ` · 약 ${Math.round(lib.word_count / 1000)}천 단어` : ""}
+                  {lib.total_pages}쪽{lib.word_count ? ` · 약 ${(lib.word_count / 1000).toFixed(lib.word_count < 10000 ? 1 : 0)}천 단어` : ""}
                   {lib.level ? ` · ${lib.level}` : ""}
                 </div>
+                <div className="text-[11px] text-slate-400">{lib.uploaded_by ? `${names[lib.uploaded_by] ?? "가족"}님이 올림` : "기본 도서"}</div>
                 {lib.description && <p className="text-xs text-slate-600 mt-2 line-clamp-3">{lib.description}</p>}
                 <div className="mt-auto pt-3">
                   {mine && (
@@ -627,15 +668,32 @@ function LibraryPanel({ books, onChange }: { books: Book[]; onChange: () => void
                       </div>
                     </div>
                   )}
-                  <button className="btn-primary w-full" onClick={() => open(lib)} disabled={busy === lib.id}>
-                    {mine ? "📖 이어 읽기" : busy === lib.id ? "준비 중…" : "📖 책장에 담고 읽기"}
-                  </button>
+                  <div className="flex gap-2">
+                    <button className="btn-primary flex-1" onClick={() => open(lib)} disabled={busy === lib.id}>
+                      {mine ? "📖 이어 읽기" : busy === lib.id ? "준비 중…" : "📖 책장에 담고 읽기"}
+                    </button>
+                    {canDelete && (
+                      <button className="btn text-rose-500" title="도서관에서 삭제" onClick={() => remove(lib)}>
+                        🗑
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
           );
         })}
       </div>
+      {uploading && (
+        <EpubUpload
+          userId={me.userId}
+          onClose={() => setUploading(false)}
+          onDone={() => {
+            setUploading(false);
+            loadList();
+          }}
+        />
+      )}
     </div>
   );
 }

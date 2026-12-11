@@ -6,6 +6,7 @@ import { useMe } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { todaySeoul } from "@/lib/date";
 import { speak, stopSpeaking } from "@/lib/speech";
+import { loadEbook } from "@/lib/library";
 import type { Book, EbookContent, LibraryBook } from "@/lib/types";
 
 type Def = { lemma: string; pos: string; meaning: string; sentence_ko: string };
@@ -56,9 +57,12 @@ export default function ReaderPage() {
       if (!b.library_book_id) return setError("이 책은 앱에서 읽을 수 있는 전자책이 아니에요.");
       const { data: lib } = await sb.from("library_books").select("*").eq("id", b.library_book_id).maybeSingle();
       if (!lib) return setError("전자책 정보를 찾을 수 없어요.");
-      const res = await fetch((lib as LibraryBook).content_url);
-      if (!res.ok) return setError("본문을 불러오지 못했어요.");
-      const json = (await res.json()) as EbookContent;
+      let json: EbookContent;
+      try {
+        json = await loadEbook(lib as LibraryBook);
+      } catch (e) {
+        return setError((e as Error).message);
+      }
       const start = Math.min(Math.max(1, b.current_page || 1), json.totalPages);
       startPage.current = start;
       pageRef.current = start;
