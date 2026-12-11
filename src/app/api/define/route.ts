@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { generateText, jsonSchema, Output } from "ai";
 
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 type Def = { lemma: string; pos: string; meaning: string; sentence_ko: string };
 
@@ -39,7 +39,7 @@ export async function POST(req: Request) {
 
   try {
     const { output } = await generateText({
-      model: process.env.AI_MODEL || "anthropic/claude-haiku-5.5",
+      model: process.env.AI_MODEL || "nvidia/nemotron-3.5-lightning-free",
       system:
         "You are an English-Korean dictionary for Korean learners reading English novels. Explain the given word as it is used in the given sentence. Answer briefly.",
       prompt: `Word: ${word}\nSentence: ${sentence || "(none)"}`,

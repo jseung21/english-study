@@ -2,7 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { generateText, jsonSchema, Output } from "ai";
 import type { DiaryFeedback } from "@/lib/types";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 const schema = jsonSchema<DiaryFeedback>({
   type: "object",
@@ -80,7 +80,7 @@ export async function POST(req: Request) {
 
   try {
     const { output } = await generateText({
-      model: process.env.AI_MODEL || "anthropic/claude-haiku-5.5",
+      model: process.env.AI_MODEL || "nvidia/nemotron-3.5-lightning-free",
       system: SYSTEM,
       prompt: `Title: ${entry.title ?? "(none)"}\n\nDiary:\n${entry.content}`,
       output: Output.object({ schema, name: "diary_feedback" }),
