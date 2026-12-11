@@ -8,6 +8,7 @@ import { diffDays, formatKo, todaySeoul } from "@/lib/date";
 import { canRecognize, compareSpeech, listenOnce, speak, stopSpeaking } from "@/lib/speech";
 import type { SpeakDay, SpeakProgress, SpeakSentence } from "@/lib/types";
 import SpeakTest, { type TestResult } from "@/components/SpeakTest";
+import LessonViewer, { lessonPageCount } from "@/components/LessonViewer";
 
 type ProgMap = Record<number, SpeakProgress>;
 
@@ -30,6 +31,7 @@ export default function SpeakPage() {
   const [rate, setRate] = useState(0.95);
   const [focus, setFocus] = useState<number | null>(null);
   const [testing, setTesting] = useState(false);
+  const [showLesson, setShowLesson] = useState(false);
   const [tests, setTests] = useState<Record<number, TestResult[]>>({});
   const [loading, setLoading] = useState(true);
 
@@ -211,6 +213,24 @@ export default function SpeakPage() {
           </div>
         )}
 
+        {lessonPageCount(day) > 0 && (
+          <button
+            onClick={() => setShowLesson(true)}
+            className={`mt-4 w-full flex items-center gap-3 rounded-xl border px-4 py-3 text-left transition ${
+              stat.ratio === 0 ? "border-sky-300 bg-sky-50 hover:bg-sky-100" : "border-slate-200 bg-slate-50 hover:bg-slate-100"
+            }`}
+          >
+            <span className="text-2xl">📘</span>
+            <span className="flex-1">
+              <span className="block font-semibold text-slate-800">이 일차 설명 보기</span>
+              <span className="block text-xs text-slate-500">
+                {stat.ratio === 0 ? "문장 연습 전에 먼저 읽어 보세요 · " : ""}교재 원본 {lessonPageCount(day)}쪽 (핵심 설명 · 표 · 단어 예습)
+              </span>
+            </span>
+            <span className="text-slate-400">›</span>
+          </button>
+        )}
+
         {(dayMeta?.explanation || dayMeta?.vocab) && (
           <div className="mt-4">
             <button className="text-sm text-emerald-700 font-medium" onClick={() => setShowExplain((v) => !v)}>
@@ -282,6 +302,8 @@ export default function SpeakPage() {
           </p>
         )}
       </section>
+
+      {showLesson && <LessonViewer day={day} title={dayMeta?.title ?? ""} onClose={() => setShowLesson(false)} />}
 
       {testing && (
         <SpeakTest
