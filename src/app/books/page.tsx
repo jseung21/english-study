@@ -327,13 +327,13 @@ function BookDetail({ book, onBack, onChange }: { book: Book; onBack: () => void
             <span className="label">읽은 시간(분)</span>
             <input className="input" type="number" min={0} value={log.minutes} onChange={(e) => setLog({ ...log, minutes: e.target.value })} required />
           </label>
-          <div className="flex items-end">
-            <button className="btn-primary w-full">기록</button>
-          </div>
-          <label className="sm:col-span-4">
+          <label className="sm:col-span-4 sm:order-last">
             <span className="label">한 줄 메모 / 영어로 줄거리 요약해 보기</span>
             <textarea className="input" rows={2} value={log.memo} onChange={(e) => setLog({ ...log, memo: e.target.value })} placeholder="Today, Wilbur met Charlotte..." />
           </label>
+          <div className="flex items-end">
+            <button className="btn-primary w-full">기록</button>
+          </div>
         </form>
         <ul className="mt-4 divide-y divide-slate-100">
           {logs.map((l) => (

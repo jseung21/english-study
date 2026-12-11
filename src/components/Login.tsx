@@ -71,7 +71,7 @@ export default function Login() {
           {mode === "signup" && (
             <label className="block">
               <span className="label">이름 (화면에 표시)</span>
-              <input className="input" value={name} onChange={(e) => setName(e.target.value)} required placeholder="예: 아빠, 은율" />
+              <input className="input" value={name} onChange={(e) => setName(e.target.value)} required placeholder="예: 아빠, 엄마" />
             </label>
           )}
           <label className="block">

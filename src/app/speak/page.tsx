@@ -197,7 +197,7 @@ export default function SpeakPage() {
         {(dayMeta?.explanation || dayMeta?.vocab) && (
           <div className="mt-4">
             <button className="text-sm text-emerald-700 font-medium" onClick={() => setShowExplain((v) => !v)}>
-              {showExplain ? "▾ 핵심 설명 접기" : "▸ 핵심 설명 · 단어 예습 보기"}
+              {showExplain ? "▾ 안내 접기" : "▸ 이 일차 안내 보기"}
             </button>
             {showExplain && (
               <div className="mt-2 rounded-xl bg-slate-50 p-4 text-sm leading-relaxed whitespace-pre-line text-slate-700">
@@ -256,7 +256,11 @@ export default function SpeakPage() {
             onEdited={(u) => setSentences((arr) => arr.map((x) => (x.id === u.id ? u : x)))}
           />
         ))}
-        {visible.length === 0 && <p className="text-center text-slate-400 py-8">표시할 문장이 없습니다.</p>}
+        {visible.length === 0 && (
+          <p className="text-center text-slate-400 py-10 whitespace-pre-line">
+            {starredOnly ? "별표한 문장이 없습니다." : (dayMeta?.explanation ?? "표시할 문장이 없습니다.")}
+          </p>
+        )}
       </section>
 
       {focus !== null && visible[focus] && (
