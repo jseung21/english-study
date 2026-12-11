@@ -13,6 +13,26 @@ type Def = { lemma: string; pos: string; meaning: string; sentence_ko: string };
 type Sel = { word: string; sentence: string };
 
 const IDLE_LIMIT = 180; // 3분 이상 조작이 없으면 독서 시간에서 제외
+const RATES = [
+  { v: 0.6, label: "아주 느리게" },
+  { v: 0.75, label: "느리게" },
+  { v: 0.9, label: "조금 느리게" },
+  { v: 1, label: "보통" },
+  { v: 1.15, label: "조금 빠르게" },
+  { v: 1.3, label: "빠르게" },
+];
+
+/** 긴 문단은 브라우저에 따라 중간에 끊기므로 문장 단위로 나눠 읽는다 */
+function sentencesOf(text: string): string[] {
+  const parts = text.replace(/\s+/g, " ").match(/[^.!?…]+(?:[.!?…]+["'”’)\]]*\s*|$)/g) ?? [text];
+  const out: string[] = [];
+  for (const p of parts.map((x) => x.trim()).filter(Boolean)) {
+    // 너무 짧은 조각은 앞 문장에 붙임
+    if (out.length && (p.length < 12 || out[out.length - 1].length < 12)) out[out.length - 1] += " " + p;
+    else out.push(p);
+  }
+  return out;
+}
 
 export default function ReaderPage() {
   const me = useMe();
@@ -27,6 +47,10 @@ export default function ReaderPage() {
   const [sel, setSel] = useState<Sel | null>(null);
   const [saved, setSaved] = useState<Set<string>>(new Set());
   const [reading, setReading] = useState<number | null>(null); // TTS 중인 문단
+  const [readMode, setReadMode] = useState<"page" | "para" | null>(null);
+  const [rate, setRate] = useState(0.9);
+  const [showRate, setShowRate] = useState(false);
+  const rateRef = useRef(0.9);
   const [seconds, setSeconds] = useState(0);
 
   // 기록용 ref
@@ -49,6 +73,10 @@ export default function ReaderPage() {
       const pref = JSON.parse(localStorage.getItem("reader-ui") ?? "{}");
       if (typeof pref.font === "number") setFont(pref.font);
       if (typeof pref.sepia === "boolean") setSepia(pref.sepia);
+      if (typeof pref.rate === "number" && pref.rate >= 0.5 && pref.rate <= 1.5) {
+        setRate(pref.rate);
+        rateRef.current = pref.rate;
+      }
     } catch {}
     (async () => {
       const sb = supabase();
@@ -76,9 +104,15 @@ export default function ReaderPage() {
 
   useEffect(() => {
     try {
-      localStorage.setItem("reader-ui", JSON.stringify({ font, sepia }));
+      localStorage.setItem("reader-ui", JSON.stringify({ font, sepia, rate }));
     } catch {}
-  }, [font, sepia]);
+  }, [font, sepia, rate]);
+
+  function changeRate(v: number) {
+    setRate(v); // 읽는 중이면 다음 문장부터 바로 적용
+    rateRef.current = v;
+    setShowRate(false);
+  }
 
   // 독서 시간 측정 (화면이 보이고, 최근 3분 내 조작이 있을 때만)
   useEffect(() => {
@@ -153,6 +187,7 @@ export default function ReaderPage() {
     ttsToken.current++;
     stopSpeaking();
     setReading(null);
+    setReadMode(null);
   }, []);
 
   const go = useCallback(
@@ -182,17 +217,47 @@ export default function ReaderPage() {
     router.push("/books");
   }
 
+  /** 문단 하나를 문장 단위로 읽는다. 중간에 멈추면 false */
+  async function speakPara(text: string, token: number): Promise<boolean> {
+    for (const s of sentencesOf(text)) {
+      if (ttsToken.current !== token) return false;
+      await speak(s, rateRef.current);
+    }
+    return ttsToken.current === token;
+  }
+
+  /** 이 쪽 전체 읽기 */
   async function readAloud() {
     if (!content) return;
-    if (reading !== null) return stopTts();
+    if (readMode === "page") return stopTts();
+    stopSpeaking();
     const token = ++ttsToken.current;
+    setReadMode("page");
     const paras = content.pages[page - 1].p;
     for (let i = 0; i < paras.length; i++) {
       if (ttsToken.current !== token) return;
       setReading(i);
-      await speak(paras[i], 0.9);
+      if (!(await speakPara(paras[i], token))) return;
     }
-    if (ttsToken.current === token) setReading(null);
+    if (ttsToken.current === token) {
+      setReading(null);
+      setReadMode(null);
+    }
+  }
+
+  /** 문단 하나만 읽기 (같은 문단을 다시 누르면 멈춤) */
+  async function readParagraph(i: number) {
+    if (!content) return;
+    if (readMode === "para" && reading === i) return stopTts();
+    stopSpeaking();
+    const token = ++ttsToken.current;
+    setReadMode("para");
+    setReading(i);
+    await speakPara(content.pages[page - 1].p[i], token);
+    if (ttsToken.current === token) {
+      setReading(null);
+      setReadMode(null);
+    }
   }
 
   const pg = content?.pages[page - 1];
@@ -237,12 +302,38 @@ export default function ReaderPage() {
         <button className="px-2 py-1 text-sm rounded hover:bg-black/5" onClick={() => setSepia((s) => !s)} title="종이 색">
           {sepia ? "☀️" : "📜"}
         </button>
+        <div className="relative">
+          <button className="px-2 py-1 text-xs rounded hover:bg-black/5 tabular-nums font-semibold" onClick={() => setShowRate((v) => !v)} title="읽기 속도">
+            {rate.toFixed(2).replace(/0$/, "")}×
+          </button>
+          {showRate && (
+            <>
+              <div className="fixed inset-0 z-20" onClick={() => setShowRate(false)} />
+              <div className="absolute right-0 top-9 z-30 w-44 rounded-xl bg-white text-slate-800 shadow-lg ring-1 ring-black/10 p-1">
+                <div className="px-3 py-1.5 text-xs text-slate-500">읽기 속도</div>
+                {RATES.map((r) => (
+                  <button
+                    key={r.v}
+                    onClick={() => changeRate(r.v)}
+                    className={`w-full flex items-center rounded-lg px-3 py-2 text-sm ${rate === r.v ? "bg-emerald-50 text-emerald-700 font-semibold" : "hover:bg-slate-50"}`}
+                  >
+                    <span className="flex-1 text-left">{r.label}</span>
+                    <span className="tabular-nums text-xs">{r.v}×</span>
+                  </button>
+                ))}
+                <button className="w-full mt-1 rounded-lg px-3 py-2 text-xs text-slate-500 hover:bg-slate-50" onClick={() => speak("This is how fast I will read.", rate)}>
+                  🔈 미리 듣기
+                </button>
+              </div>
+            </>
+          )}
+        </div>
         <button
-          className={`px-2 py-1 text-sm rounded ${reading !== null ? "bg-emerald-600 text-white" : "hover:bg-black/5"}`}
+          className={`px-2 py-1 text-sm rounded ${readMode === "page" ? "bg-emerald-600 text-white" : "hover:bg-black/5"}`}
           onClick={readAloud}
-          title="이 쪽 소리로 읽기"
+          title="이 쪽 전체 소리로 읽기"
         >
-          {reading !== null ? "■" : "🔊"}
+          {readMode === "page" ? "■" : "🔊"}
         </button>
       </div>
 
@@ -257,7 +348,7 @@ export default function ReaderPage() {
           if (Math.abs(dx) > 70) go(page + (dx < 0 ? 1 : -1));
         }}
       >
-        <article className="mx-auto max-w-2xl px-5 sm:px-8 py-8" style={{ fontSize: font, lineHeight: 1.75, fontFamily: "Georgia, 'Times New Roman', serif" }}>
+        <article className="mx-auto max-w-2xl pl-8 pr-5 sm:px-10 py-8" style={{ fontSize: font, lineHeight: 1.75, fontFamily: "Georgia, 'Times New Roman', serif" }}>
           {isChapterStart && (
             <h2 className="text-center mb-8" style={{ fontSize: font * 1.25 }}>
               {chapter!.title.split(" · ").map((t, i) => (
@@ -267,13 +358,32 @@ export default function ReaderPage() {
               ))}
             </h2>
           )}
-          {pg.p.map((para, i) => (
-            <p key={i} className={`mb-5 whitespace-pre-line rounded transition-colors ${reading === i ? "bg-emerald-100/70" : ""}`} style={{ textIndent: para.includes("\n") ? 0 : "1.5em" }}>
-              <Tokens text={para} saved={saved} onWord={(w) => setSel({ word: w, sentence: sentenceOf(para, w) })} />
-            </p>
-          ))}
+          {pg.p.map((para, i) => {
+            const active = reading === i;
+            const paraPlaying = active && readMode === "para";
+            return (
+              <div key={i} className="group relative">
+                <button
+                  onClick={() => readParagraph(i)}
+                  title={paraPlaying ? "멈추기" : "이 단락만 듣기"}
+                  aria-label={paraPlaying ? "멈추기" : "이 단락만 듣기"}
+                  className={`absolute -left-7 sm:-left-9 top-1 h-6 w-6 rounded-full flex items-center justify-center text-[11px] transition ${
+                    paraPlaying
+                      ? "bg-emerald-600 text-white opacity-100"
+                      : "bg-black/5 text-emerald-700 opacity-60 sm:opacity-0 sm:group-hover:opacity-100 hover:bg-emerald-100"
+                  }`}
+                  style={{ fontFamily: "system-ui, sans-serif" }}
+                >
+                  {paraPlaying ? "■" : "▶"}
+                </button>
+                <p className={`mb-5 whitespace-pre-line rounded transition-colors ${active ? "bg-emerald-100/70" : ""}`} style={{ textIndent: para.includes("\n") ? 0 : "1.5em" }}>
+                  <Tokens text={para} saved={saved} onWord={(w) => setSel({ word: w, sentence: sentenceOf(para, w) })} />
+                </p>
+              </div>
+            );
+          })}
           <p className="text-center text-xs opacity-40 mt-10">
-            단어를 누르면 뜻을 볼 수 있어요 · ← → 키나 좌우로 밀어서 쪽 넘김
+            단어를 누르면 뜻 · 단락 옆 ▶ 를 누르면 그 단락만 듣기 · ← → 키나 좌우로 밀어서 쪽 넘김
           </p>
         </article>
       </div>
