@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { generateText, jsonSchema, Output } from "ai";
 import type { DiaryFeedback } from "@/lib/types";
+import { feedbackLooksValid, normalizeFeedback } from "@/lib/normalizeFeedback";
 
 export const maxDuration = 120;
 
@@ -50,7 +51,8 @@ Correct the student's English diary.
 - "corrections": list the most important fixes (max 12) with the original fragment, corrected fragment, and a short reason in Korean.
 - "expressions": suggest up to 4 natural expressions the student could use next time, related to the diary topic.
 - "overall": warm feedback in Korean (praise first, then 1-2 key tips).
-- "score": 0-100 considering grammar, vocabulary and clarity relative to effort. Be encouraging.`;
+- "score": 0-100 considering grammar, vocabulary and clarity relative to effort. Be encouraging.
+- Always return ALL five fields. "corrected" is required even if there are no mistakes (then repeat the diary). Each item of "expressions" must be an object with expression, meaning, example.`;
 
 export async function POST(req: Request) {
   const auth = req.headers.get("authorization") ?? "";
@@ -79,14 +81,30 @@ export async function POST(req: Request) {
   if (entry.content.length > 6000) return Response.json({ error: "일기가 너무 깁니다 (6000자 이하)." }, { status: 400 });
 
   try {
-    const { output } = await generateText({
-      model: process.env.AI_MODEL || "nvidia/nemotron-3.5-lightning-free",
-      system: SYSTEM,
-      prompt: `Title: ${entry.title ?? "(none)"}\n\nDiary:\n${entry.content}`,
-      output: Output.object({ schema, name: "diary_feedback" }),
-      maxRetries: 1,
-    });
-    const feedback = output as DiaryFeedback;
+    // 무료 모델은 가끔 형식을 어기므로 한 번 더 시도하고, 그래도 부족하면 정리해서 사용
+    let raw: unknown = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const { output } = await generateText({
+          model: process.env.AI_MODEL || "nvidia/nemotron-3.5-lightning-free",
+          system: SYSTEM,
+          prompt: `Title: ${entry.title ?? "(none)"}\n\nDiary:\n${entry.content}`,
+          output: Output.object({ schema, name: "diary_feedback" }),
+          maxRetries: 1,
+        });
+        raw = output;
+      } catch (e) {
+        if (attempt === 1 || /customer_verification_required|credit card|free tier|top-up|RestrictedModels/i.test(String(e))) throw e;
+        console.warn("diary-feedback retry after error", (e as Error).message);
+        continue;
+      }
+      if (feedbackLooksValid(raw)) break;
+      console.warn("diary-feedback: malformed output, attempt", attempt + 1);
+    }
+    const feedback: DiaryFeedback = normalizeFeedback(raw, entry.content);
+    if (!feedback.overall && feedback.corrections.length === 0 && feedback.corrected === entry.content && feedback.score === 0) {
+      return Response.json({ error: "AI가 올바른 첨삭 결과를 만들지 못했어요. 잠시 후 다시 시도해 주세요." }, { status: 502 });
+    }
     const { error: upErr } = await sb.from("diary_entries").update({ feedback, feedback_at: new Date().toISOString() }).eq("id", entry.id);
     if (upErr) return Response.json({ error: "결과 저장 실패: " + upErr.message }, { status: 500 });
     return Response.json({ feedback });

@@ -46,7 +46,11 @@ export async function POST(req: Request) {
       output: Output.object({ schema, name: "definition" }),
       maxRetries: 1,
     });
-    return Response.json(output as Def);
+    const o = (output && typeof output === "object" ? output : {}) as Record<string, unknown>;
+    const s = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+    const def: Def = { lemma: s(o.lemma) || word.toLowerCase(), pos: s(o.pos), meaning: s(o.meaning), sentence_ko: s(o.sentence_ko) };
+    if (!def.meaning) return Response.json({ error: "뜻을 가져오지 못했어요. 다시 눌러 주세요." }, { status: 502 });
+    return Response.json(def);
   } catch (e) {
     console.error("define error", e);
     const msg = (e as Error).message ?? "";

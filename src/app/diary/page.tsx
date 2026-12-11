@@ -6,6 +6,7 @@ import { useMe } from "@/lib/auth";
 import { addDays, formatKo, todaySeoul, wordCount } from "@/lib/date";
 import { speak } from "@/lib/speech";
 import type { DiaryEntry, DiaryFeedback } from "@/lib/types";
+import { normalizeFeedback } from "@/lib/normalizeFeedback";
 
 const MOODS = ["😊", "😐", "😢", "😡", "😴", "🥳", "🤒", "😍"];
 
@@ -258,7 +259,9 @@ export default function DiaryPage() {
   );
 }
 
-function FeedbackView({ fb, original, onSave }: { fb: DiaryFeedback; original: string; onSave: (x: DiaryFeedback["expressions"][number]) => void }) {
+function FeedbackView({ fb: rawFb, original, onSave }: { fb: DiaryFeedback; original: string; onSave: (x: DiaryFeedback["expressions"][number]) => void }) {
+  // 예전에 저장된 형식이 어긋난 결과도 안전하게 표시
+  const fb = useMemo(() => normalizeFeedback(rawFb, original ?? ""), [rawFb, original]);
   return (
     <div className="card p-5 space-y-5">
       <div className="flex items-center gap-3">
@@ -274,7 +277,7 @@ function FeedbackView({ fb, original, onSave }: { fb: DiaryFeedback; original: s
             🔊 읽어 주기
           </button>
         </div>
-        <DiffText a={original} b={fb.corrected} />
+        <DiffText a={original ?? ""} b={fb.corrected} />
       </div>
 
       {fb.corrections.length > 0 && (

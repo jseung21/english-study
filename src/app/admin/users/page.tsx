@@ -7,6 +7,7 @@ import { addDays, formatKo, todaySeoul } from "@/lib/date";
 import { Bar, DayGrid, GroupedBars } from "@/components/AdminCharts";
 import type { DiaryEntry, SpeakSentence, Vocab } from "@/lib/types";
 import type { TestDetail } from "@/components/SpeakTest";
+import { normalizeFeedback } from "@/lib/normalizeFeedback";
 
 type Tab = "speak" | "books" | "diary" | "vocab";
 
@@ -262,7 +263,10 @@ function DiaryTab({ m, data }: { m: MemberStats; data: AdminData }) {
       .select("*")
       .eq("id", openId)
       .maybeSingle()
-      .then(({ data: e }) => setEntry(e as DiaryEntry | null));
+      .then(({ data: e }) => {
+        const d = e as DiaryEntry | null;
+        setEntry(d && d.feedback ? { ...d, feedback: normalizeFeedback(d.feedback, d.content ?? "") } : d);
+      });
   }, [openId]);
 
   if (!list.length) return <div className="card p-6 text-sm text-slate-400">작성한 일기가 없어요.</div>;
