@@ -44,7 +44,7 @@ function textOf(el: Element, brAs: string): string {
   return norm(clone.textContent ?? "");
 }
 
-async function makeCover(blob: Blob): Promise<Blob | null> {
+export async function makeCover(blob: Blob): Promise<Blob | null> {
   try {
     const bmp = await createImageBitmap(blob);
     const scale = Math.min(1, 480 / bmp.width, 640 / bmp.height);

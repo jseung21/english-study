@@ -9,6 +9,7 @@ import { speak } from "@/lib/speech";
 import type { Book, LibraryBook, ReadingLog, Vocab } from "@/lib/types";
 import { coverUrls } from "@/lib/library";
 import EpubUpload from "@/components/EpubUpload";
+import LibraryEdit from "@/components/LibraryEdit";
 
 const STATUS: Record<Book["status"], string> = { reading: "읽는 중", done: "다 읽음", wish: "읽고 싶은 책" };
 
@@ -564,6 +565,7 @@ function LibraryPanel({ books, onChange }: { books: Book[]; onChange: () => void
   const [names, setNames] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [editing, setEditing] = useState<LibraryBook | null>(null);
   const [query, setQuery] = useState("");
 
   const loadList = useCallback(async () => {
@@ -642,16 +644,30 @@ function LibraryPanel({ books, onChange }: { books: Book[]; onChange: () => void
           const canDelete = canAdmin || (lib.uploaded_by && lib.uploaded_by === me.userId);
           return (
             <div key={lib.id} className="card p-4 flex gap-4">
-              {covers[lib.id] ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={covers[lib.id]} alt="" className="w-24 h-32 object-cover rounded-lg shadow shrink-0" />
-              ) : (
-                <div className="w-24 h-32 rounded-lg bg-gradient-to-br from-sky-100 to-indigo-100 flex items-center justify-center p-2 text-center text-xs font-semibold text-indigo-900 shrink-0">
-                  {lib.title}
-                </div>
-              )}
+              <button
+                type="button"
+                className={`shrink-0 self-start rounded-lg ${canAdmin ? "cursor-pointer hover:ring-2 hover:ring-emerald-400 transition" : "cursor-default"}`}
+                onClick={() => canAdmin && setEditing(lib)}
+                title={canAdmin ? "책 정보 수정" : undefined}
+                tabIndex={canAdmin ? 0 : -1}
+              >
+                {covers[lib.id] ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={covers[lib.id]} alt="" className="w-24 h-32 object-cover rounded-lg shadow" />
+                ) : (
+                  <div className="w-24 h-32 rounded-lg bg-gradient-to-br from-sky-100 to-indigo-100 flex items-center justify-center p-2 text-center text-xs font-semibold text-indigo-900">
+                    {lib.title}
+                  </div>
+                )}
+              </button>
               <div className="flex-1 min-w-0 flex flex-col">
-                <div className="font-bold leading-snug">{lib.title}</div>
+                {canAdmin ? (
+                  <button type="button" className="text-left font-bold leading-snug hover:text-emerald-700 hover:underline underline-offset-2" onClick={() => setEditing(lib)} title="책 정보 수정">
+                    {lib.title}
+                  </button>
+                ) : (
+                  <div className="font-bold leading-snug">{lib.title}</div>
+                )}
                 <div className="text-sm text-slate-500">{lib.author}</div>
                 <div className="text-xs text-slate-400 mt-1">
                   {lib.total_pages}쪽{lib.word_count ? ` · 약 ${(lib.word_count / 1000).toFixed(lib.word_count < 10000 ? 1 : 0)}천 단어` : ""}
@@ -674,6 +690,11 @@ function LibraryPanel({ books, onChange }: { books: Book[]; onChange: () => void
                     <button className="btn-primary flex-1" onClick={() => open(lib)} disabled={busy === lib.id}>
                       {mine ? "📖 이어 읽기" : busy === lib.id ? "준비 중…" : "📖 책장에 담고 읽기"}
                     </button>
+                    {canAdmin && (
+                      <button className="btn" title="책 정보 수정" onClick={() => setEditing(lib)}>
+                        ✏️
+                      </button>
+                    )}
                     {canDelete && (
                       <button className="btn text-rose-500" title="도서관에서 삭제" onClick={() => remove(lib)}>
                         🗑
@@ -686,6 +707,20 @@ function LibraryPanel({ books, onChange }: { books: Book[]; onChange: () => void
           );
         })}
       </div>
+      {editing && canAdmin && (
+        <LibraryEdit
+          lib={editing}
+          coverUrl={covers[editing.id]}
+          uploaderName={editing.uploaded_by ? `${names[editing.uploaded_by] ?? "가족"}` : "기본 도서"}
+          userId={me.userId}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            loadList();
+            onChange();
+          }}
+        />
+      )}
       {uploading && canAdmin && (
         <EpubUpload
           userId={me.userId}
