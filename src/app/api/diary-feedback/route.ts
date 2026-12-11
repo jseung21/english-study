@@ -1,48 +1,10 @@
 import { createClient } from "@supabase/supabase-js";
-import { generateText, jsonSchema, Output } from "ai";
+import { generateText } from "ai";
+import { extractJson, findObjectWith } from "@/lib/aiJson";
 import type { DiaryFeedback } from "@/lib/types";
 import { feedbackLooksValid, normalizeFeedback } from "@/lib/normalizeFeedback";
 
 export const maxDuration = 120;
-
-const schema = jsonSchema<DiaryFeedback>({
-  type: "object",
-  additionalProperties: false,
-  required: ["corrected", "score", "overall", "corrections", "expressions"],
-  properties: {
-    corrected: { type: "string", description: "The full diary rewritten with natural, correct English, keeping the writer's meaning, tone and level." },
-    score: { type: "integer", minimum: 0, maximum: 100, description: "Overall writing score" },
-    overall: { type: "string", description: "2-4 sentences of warm, encouraging overall feedback in Korean" },
-    corrections: {
-      type: "array",
-      maxItems: 12,
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["original", "corrected", "reason"],
-        properties: {
-          original: { type: "string" },
-          corrected: { type: "string" },
-          reason: { type: "string", description: "Short explanation in Korean" },
-        },
-      },
-    },
-    expressions: {
-      type: "array",
-      maxItems: 4,
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["expression", "meaning", "example"],
-        properties: {
-          expression: { type: "string", description: "A useful natural English expression related to the diary" },
-          meaning: { type: "string", description: "Meaning in Korean" },
-          example: { type: "string", description: "Example sentence in English" },
-        },
-      },
-    },
-  },
-});
 
 const SYSTEM = `You are a kind, encouraging English writing tutor for a Korean family (adults and children).
 Correct the student's English diary.
@@ -52,7 +14,10 @@ Correct the student's English diary.
 - "expressions": suggest up to 4 natural expressions the student could use next time, related to the diary topic.
 - "overall": warm feedback in Korean (praise first, then 1-2 key tips).
 - "score": 0-100 considering grammar, vocabulary and clarity relative to effort. Be encouraging.
-- Always return ALL five fields. "corrected" is required even if there are no mistakes (then repeat the diary). Each item of "expressions" must be an object with expression, meaning, example.`;
+- Always return ALL five fields. "corrected" is required even if there are no mistakes (then repeat the diary). Each item of "expressions" must be an object with expression, meaning, example.
+
+Reply with ONLY one JSON object and nothing else, in exactly this shape:
+{"corrected": "full corrected diary in English", "score": 85, "overall": "Korean feedback", "corrections": [{"original": "...", "corrected": "...", "reason": "Korean"}], "expressions": [{"expression": "...", "meaning": "Korean", "example": "English sentence"}]}`;
 
 export async function POST(req: Request) {
   const auth = req.headers.get("authorization") ?? "";
@@ -85,14 +50,14 @@ export async function POST(req: Request) {
     let raw: unknown = null;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const { output } = await generateText({
+        const { text } = await generateText({
           model: process.env.AI_MODEL || "nvidia/nemotron-3.5-lightning-free",
           system: SYSTEM,
           prompt: `Title: ${entry.title ?? "(none)"}\n\nDiary:\n${entry.content}`,
-          output: Output.object({ schema, name: "diary_feedback" }),
           maxRetries: 1,
         });
-        raw = output;
+        raw = findObjectWith(extractJson(text), "corrected") ?? findObjectWith(extractJson(text), "overall");
+        if (!raw) console.warn("diary-feedback: no JSON in output", text.slice(0, 300));
       } catch (e) {
         if (attempt === 1 || /customer_verification_required|credit card|free tier|top-up|RestrictedModels/i.test(String(e))) throw e;
         console.warn("diary-feedback retry after error", (e as Error).message);
