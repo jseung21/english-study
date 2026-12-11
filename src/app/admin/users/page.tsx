@@ -6,6 +6,7 @@ import { supabase } from "@/lib/supabase";
 import { addDays, formatKo, todaySeoul } from "@/lib/date";
 import { Bar, DayGrid, GroupedBars } from "@/components/AdminCharts";
 import type { DiaryEntry, SpeakSentence, Vocab } from "@/lib/types";
+import type { TestDetail } from "@/components/SpeakTest";
 
 type Tab = "speak" | "books" | "diary" | "vocab";
 
@@ -153,6 +154,7 @@ function SpeakTab({ m, data }: { m: MemberStats; data: AdminData }) {
           height={150}
         />
       </section>
+      <TestHistory m={m} data={data} />
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="card p-5">
           <h3 className="font-semibold mb-2">최근에 말한 문장</h3>
@@ -353,6 +355,80 @@ function VocabTab({ m }: { m: MemberStats }) {
           {v.mastered && <span className="chip bg-emerald-50 text-emerald-700">외움</span>}
         </div>
       ))}
+    </section>
+  );
+}
+
+function TestHistory({ m, data }: { m: MemberStats; data: AdminData }) {
+  const list = data.tests.filter((t) => t.user_id === m.profile.id).slice(0, 30);
+  const [open, setOpen] = useState<string | null>(null);
+  const [details, setDetails] = useState<TestDetail[] | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    supabase()
+      .from("speak_tests")
+      .select("details")
+      .eq("id", open)
+      .maybeSingle()
+      .then(({ data: r }) => setDetails(((r?.details as TestDetail[]) ?? []).slice()));
+  }, [open]);
+
+  return (
+    <section className="card p-5">
+      <h3 className="font-semibold mb-3">📝 테스트 기록 ({m.testCount}회{m.testedDays ? ` · ${m.testedDays}개 일차 · 평균 ${m.testAvgPct}%` : ""})</h3>
+      {list.length === 0 ? (
+        <p className="text-sm text-slate-400">아직 테스트를 본 적이 없어요.</p>
+      ) : (
+        <ul className="divide-y divide-slate-100 text-sm">
+          {list.map((t) => {
+            const pct = Math.round((t.passed / t.total) * 100);
+            const isOpen = open === t.id;
+            return (
+              <li key={t.id}>
+                <button
+                  className="w-full flex items-center gap-3 py-2 text-left"
+                  onClick={() => {
+                    setDetails(null);
+                    setOpen(isOpen ? null : t.id);
+                  }}
+                >
+                  <span className="text-slate-500 w-36 shrink-0">
+                    {new Date(t.created_at).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                  </span>
+                  <span className="flex-1 truncate">
+                    {t.day}일차 {data.dayTitles[t.day] ?? ""}
+                  </span>
+                  <span className={`font-semibold tabular-nums ${pct >= 80 ? "text-emerald-600" : pct >= 50 ? "text-amber-600" : "text-rose-600"}`}>
+                    {t.passed}/{t.total} ({pct}%)
+                  </span>
+                  <span className="text-slate-300">{isOpen ? "▴" : "▾"}</span>
+                </button>
+                {isOpen && (
+                  <div className="pb-3 pl-2">
+                    {!details ? (
+                      <p className="text-xs text-slate-400">불러오는 중…</p>
+                    ) : (
+                      <ul className="space-y-1">
+                        {details.map((d, i) => (
+                          <li key={i} className="flex gap-2 text-xs">
+                            <span>{d.passed ? "⭕" : "❌"}</span>
+                            <span className="text-slate-500 w-1/3 shrink-0 truncate">{d.ko}</span>
+                            <span className="flex-1 min-w-0">
+                              {d.en}
+                              {!d.passed && d.heard && <span className="text-rose-500"> — “{d.heard}” ({d.score}%)</span>}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }

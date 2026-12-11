@@ -141,6 +141,7 @@ export default function AdminDashboard() {
             <Row label="완료 일차 (전 문장 목표 달성)" ms={members} f={(m) => `${m.daysCompleted}일`} />
             <Row label="완료 문장" ms={members} f={(m) => `${m.sentencesDone} / ${totalSentences}`} />
             <Row label="누적 말하기" ms={members} f={(m) => `${m.totalReads.toLocaleString()}회`} />
+            <Row label="테스트 응시 일차 / 평균 통과율" ms={members} f={(m) => (m.testedDays ? `${m.testedDays}일 / ${m.testAvgPct}%` : "-")} />
             <Row label="연속 학습 / 최근 7일 학습일" ms={members} f={(m) => `${m.streak}일 / ${m.activeDays7}일`} />
             <Row label="마지막 학습일" ms={members} f={(m) => (m.lastActive ? m.lastActive.slice(5) : "-")} />
             <Row label="독서 누적 / 최근 7일" ms={members} f={(m) => `${m.readingMinutesTotal}분 / ${m.readingMinutes7}분`} />
@@ -223,6 +224,9 @@ function MemberCard({ m, totalSentences }: { m: MemberStats; totalSentences: num
           <Mini label="오늘 말하기" v={`${m.todayReads}회`} />
           <Mini label="오늘 독서" v={`${m.todayReading}/${m.profile.daily_reading_minutes}분`} />
           <Mini label="오늘 일기" v={m.todayDiary ? "✔" : "—"} />
+        </div>
+        <div className="text-xs text-slate-500">
+          📝 테스트 {m.testedDays ? `${m.testedDays}개 일차 응시 · 평균 통과율 ${m.testAvgPct}%` : "아직 응시 기록 없음"}
         </div>
       </div>
 

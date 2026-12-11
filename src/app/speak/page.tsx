@@ -4,9 +4,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMe } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { fetchAll } from "@/lib/fetchAll";
-import { diffDays, todaySeoul } from "@/lib/date";
+import { diffDays, formatKo, todaySeoul } from "@/lib/date";
 import { canRecognize, compareSpeech, listenOnce, speak, stopSpeaking } from "@/lib/speech";
 import type { SpeakDay, SpeakProgress, SpeakSentence } from "@/lib/types";
+import SpeakTest, { type TestResult } from "@/components/SpeakTest";
 
 type ProgMap = Record<number, SpeakProgress>;
 
@@ -28,6 +29,8 @@ export default function SpeakPage() {
   const [starredOnly, setStarredOnly] = useState(false);
   const [rate, setRate] = useState(0.95);
   const [focus, setFocus] = useState<number | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [tests, setTests] = useState<Record<number, TestResult[]>>({});
   const [loading, setLoading] = useState(true);
 
   // 저장된 화면 설정 복원
@@ -63,6 +66,15 @@ export default function SpeakPage() {
       const pm: ProgMap = {};
       p.forEach((r) => (pm[r.sentence_id] = r));
       setProg(pm);
+      const { data: t } = await sb
+        .from("speak_tests")
+        .select("id,day,total,passed,threshold,created_at")
+        .eq("user_id", uid)
+        .order("created_at", { ascending: false })
+        .limit(500);
+      const tm: Record<number, TestResult[]> = {};
+      ((t as TestResult[]) ?? []).forEach((r) => (tm[r.day] ??= []).push(r));
+      setTests(tm);
       setLoading(false);
     })();
   }, [uid]);
@@ -167,6 +179,7 @@ export default function SpeakPage() {
         <div className="mt-3 h-2 rounded-full bg-slate-100 overflow-hidden">
           <div className="h-full bg-emerald-500 transition-all" style={{ width: `${stat.ratio * 100}%` }} />
         </div>
+        <TestSummary list={tests[day] ?? []} onStart={() => setTesting(true)} canStart={sentences.length > 0} />
 
         {showPicker && (
           <div className="mt-4 grid grid-cols-10 gap-1.5">
@@ -189,6 +202,9 @@ export default function SpeakPage() {
                   className={`aspect-square rounded-md text-xs font-medium ${bg} ${d.day === day ? "ring-2 ring-slate-700" : ""} ${d.day === recommendedDay ? "outline outline-2 outline-amber-400" : ""}`}
                 >
                   {d.day}
+                  {tests[d.day]?.[0] && (
+                    <span className="block text-[9px] leading-none">{tests[d.day][0].passed / tests[d.day][0].total >= 0.8 ? "📝✓" : "📝"}</span>
+                  )}
                 </button>
               );
             })}
@@ -234,6 +250,9 @@ export default function SpeakPage() {
         <button className="btn-primary" onClick={() => setFocus(0)} disabled={visible.length === 0}>
           🎯 집중 연습
         </button>
+        <button className="btn-primary bg-indigo-600 hover:bg-indigo-700" onClick={() => setTesting(true)} disabled={sentences.length === 0}>
+          📝 테스트
+        </button>
       </section>
 
       <p className="text-xs text-slate-500">
@@ -263,6 +282,17 @@ export default function SpeakPage() {
           </p>
         )}
       </section>
+
+      {testing && (
+        <SpeakTest
+          day={day}
+          dayTitle={dayMeta?.title ?? ""}
+          sentences={sentences}
+          rate={rate}
+          onClose={() => setTesting(false)}
+          onSaved={(r) => setTests((t) => ({ ...t, [r.day]: [r, ...(t[r.day] ?? [])] }))}
+        />
+      )}
 
       {focus !== null && visible[focus] && (
         <FocusMode
@@ -501,7 +531,7 @@ function FocusMode({
   }, [s, index, list.length, onBump, onClose, setIndex, rate]);
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/95 text-white flex flex-col">
+    <div className="fixed inset-0 z-50 bg-slate-900 text-white flex flex-col">
       <div className="flex items-center justify-between p-4 text-sm text-slate-300">
         <span>
           {index + 1} / {list.length}
@@ -588,6 +618,35 @@ function EditSentence({ s, onDone }: { s: SpeakSentence; onDone: (u: SpeakSenten
           저장
         </button>
       </div>
+    </div>
+  );
+}
+
+function TestSummary({ list, onStart, canStart }: { list: TestResult[]; onStart: () => void; canStart: boolean }) {
+  if (!list.length) {
+    return (
+      <div className="mt-3 text-xs text-slate-500">
+        📝 아직 이 일차 테스트 기록이 없어요.{" "}
+        {canStart && (
+          <button className="text-indigo-600 font-medium" onClick={onStart}>
+            테스트 보기 →
+          </button>
+        )}
+      </div>
+    );
+  }
+  const last = list[0];
+  const best = list.reduce((b, r) => (r.passed / r.total > b.passed / b.total ? r : b), list[0]);
+  const pct = (r: TestResult) => Math.round((r.passed / r.total) * 100);
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+      <span>
+        📝 최근 테스트 <b className={pct(last) >= 80 ? "text-emerald-600" : "text-amber-600"}>{last.passed}/{last.total} ({pct(last)}%)</b> ·{" "}
+        {formatKo(new Date(last.created_at).toLocaleDateString("en-CA", { timeZone: "Asia/Seoul" }))}
+      </span>
+      <span>
+        최고 {pct(best)}% · 응시 {list.length}회
+      </span>
     </div>
   );
 }

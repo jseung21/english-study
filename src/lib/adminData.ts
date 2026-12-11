@@ -13,6 +13,7 @@ type DailyRow = { user_id: string; log_date: string; reads: number };
 type LogRow = { user_id: string; book_id: string; log_date: string; minutes: number; page_from: number | null; page_to: number | null; memo: string | null };
 type DiaryRow = { id: string; user_id: string; entry_date: string; title: string | null; word_count: number; score: unknown };
 type VocabRow = { user_id: string; mastered: boolean };
+export type TestRow = { id: string; user_id: string; day: number; total: number; passed: number; threshold: number; created_at: string };
 
 export type DayAct = { speak: number; reading: number; diary: boolean };
 
@@ -41,6 +42,9 @@ export type MemberStats = {
   todayDiary: boolean;
   vocabTotal: number;
   vocabMastered: number;
+  testCount: number;
+  testedDays: number;
+  testAvgPct: number | null; // 일차별 최근 테스트 통과율 평균
 };
 
 export type AdminData = {
@@ -52,6 +56,7 @@ export type AdminData = {
   books: (Book & { user_id: string })[];
   logs: LogRow[];
   diaries: DiaryRow[];
+  tests: TestRow[];
 };
 
 export function useAdminData() {
@@ -63,7 +68,7 @@ export function useAdminData() {
     const since = addDays(todaySeoul(), -120);
     (async () => {
       try {
-        const [prof, days, ids, progress, daily, logs, books, diaries, vocab] = await Promise.all([
+        const [prof, days, ids, progress, daily, logs, books, diaries, vocab, tests] = await Promise.all([
           sb.from("profiles").select("*").eq("role", "member").order("created_at"),
           sb.from("speak_days").select("day,title").order("day"),
           fetchAll<{ id: number; day: number }>((a, b) => sb.from("speak_sentences").select("id,day").order("id").range(a, b)),
@@ -79,6 +84,9 @@ export function useAdminData() {
             sb.from("diary_entries").select("id,user_id,entry_date,title,word_count,score:feedback->score").order("entry_date", { ascending: false }).range(a, b),
           ),
           fetchAll<VocabRow>((a, b) => sb.from("vocab").select("user_id,mastered").range(a, b)),
+          fetchAll<TestRow>((a, b) =>
+            sb.from("speak_tests").select("id,user_id,day,total,passed,threshold,created_at").order("created_at", { ascending: false }).range(a, b),
+          ),
         ]);
         if (prof.error) throw prof.error;
 
@@ -129,6 +137,12 @@ export function useAdminData() {
           const scores = myDiary.map((r) => (typeof r.score === "number" ? r.score : null)).filter((x): x is number => x !== null);
           const myBooks = allBooks.filter((b) => b.user_id === p.id);
           const myVocab = vocab.filter((v) => v.user_id === p.id);
+          const myTests = tests.filter((t) => t.user_id === p.id);
+          const latestByDay = new Map<number, TestRow>();
+          myTests.forEach((t) => {
+            if (!latestByDay.has(t.day)) latestByDay.set(t.day, t);
+          });
+          const latest = [...latestByDay.values()];
 
           return {
             profile: p,
@@ -155,10 +169,13 @@ export function useAdminData() {
             todayDiary: activity[today]?.diary ?? false,
             vocabTotal: myVocab.length,
             vocabMastered: myVocab.filter((v) => v.mastered).length,
+            testCount: myTests.length,
+            testedDays: latest.length,
+            testAvgPct: latest.length ? Math.round((latest.reduce((s, t) => s + t.passed / t.total, 0) / latest.length) * 100) : null,
           };
         });
 
-        setData({ members, totalSentences: ids.length, dayTitles, dayIds, progress, books: allBooks, logs, diaries });
+        setData({ members, totalSentences: ids.length, dayTitles, dayIds, progress, books: allBooks, logs, diaries, tests });
       } catch (e) {
         setError((e as Error).message);
       }
