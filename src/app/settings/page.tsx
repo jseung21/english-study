@@ -67,6 +67,8 @@ export default function SettingsPage() {
             ))}
           </div>
         </div>
+        {me.role !== "admin" && (
+          <>
         <hr className="border-slate-100" />
         <label className="block">
           <span className="label">5000번 말하기 시작일 (오늘 = Day {day})</span>
@@ -81,6 +83,8 @@ export default function SettingsPage() {
           <span className="label">하루 독서 목표 (분)</span>
           <input className="input" type="number" min={0} max={600} value={f.daily_reading_minutes} onChange={(e) => setF({ ...f, daily_reading_minutes: Number(e.target.value) })} />
         </label>
+          </>
+        )}
         <button className="btn-primary" disabled={busy}>
           저장
         </button>

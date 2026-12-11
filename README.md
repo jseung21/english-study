@@ -8,6 +8,7 @@
 | 📚 영어책 읽기 | 내 책장(읽는 중/다 읽음/읽고 싶은 책), 날짜별 쪽수·시간·메모 기록, 진행률, 책별 단어 모으기, 단어장 플래시카드, 완독 감상 |
 | ✍️ 영어 일기 | 달력, 기분, 글감 제안, 단어 수, 🤖 AI 첨삭(고쳐 쓴 글 비교·고친 이유·추천 표현 → 단어장 담기) |
 | 🏠 홈 | 오늘 할 일, 연속 학습일, 12주 히트맵, 가족 현황 |
+| 🛡️ 관리자 | 진행 대시보드(사용자별 진도·5000번 누적·30일 차트·2주 체크·항목 비교), 사용자별 상세(90일 격자, 별표 문장, 책장·독서 기록, 일기·첨삭, 단어장) — 읽기 전용 |
 
 ## 구조
 
@@ -20,6 +21,16 @@ src/app/            page.tsx(홈) speak/ books/ diary/ settings/ api/diary-feedb
 src/lib/            supabase, auth, speech(TTS/STT), date, types
 supabase/migrations DB 스키마
 ```
+
+## 관리자 계정
+
+관리자는 학습자 3명 제한에 포함되지 않는 별도 계정입니다. Supabase SQL Editor에서 이메일을 등록한 뒤 그 이메일로 앱에서 가입하면 관리자 권한이 부여됩니다.
+
+```sql
+insert into public.admin_emails(email) values ('admin@example.com');
+```
+
+관리자는 모든 학습자의 기록을 볼 수 있지만 수정할 수는 없습니다. 본인 role은 앱에서 바꿀 수 없습니다.
 
 ## 환경변수 (Vercel에 등록됨)
 

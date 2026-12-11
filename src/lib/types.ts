@@ -5,6 +5,7 @@ export type Profile = {
   speak_start_date: string;
   speak_repeat_target: number;
   daily_reading_minutes: number;
+  role: "member" | "admin";
   created_at: string;
 };
 
