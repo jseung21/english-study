@@ -628,11 +628,13 @@ function LibraryPanel({ books, onChange }: { books: Book[]; onChange: () => void
           앱에서 바로 읽는 영어 원서예요. 단어를 누르면 뜻을 볼 수 있고, 읽은 쪽수와 시간이 자동으로 기록돼요.
         </p>
         {list.length > 3 && <input className="input w-44" placeholder="🔍 제목·저자 검색" value={query} onChange={(e) => setQuery(e.target.value)} />}
-        <button className="btn-primary" onClick={() => setUploading(true)}>
-          📤 EPUB 올리기
-        </button>
+        {canAdmin && (
+          <button className="btn-primary" onClick={() => setUploading(true)}>
+            📤 EPUB 올리기
+          </button>
+        )}
       </div>
-      {shown.length === 0 && <div className="card p-8 text-center text-slate-500">{q ? "검색 결과가 없어요." : "아직 도서관에 책이 없어요. EPUB을 올려 보세요."}</div>}
+      {shown.length === 0 && <div className="card p-8 text-center text-slate-500">{q ? "검색 결과가 없어요." : canAdmin ? "아직 도서관에 책이 없어요. EPUB을 올려 보세요." : "아직 도서관에 책이 없어요. 관리자에게 책 추가를 부탁해 보세요."}</div>}
       <div className="grid gap-4 sm:grid-cols-2">
         {shown.map((lib) => {
           const mine = books.find((b) => b.library_book_id === lib.id);
@@ -684,7 +686,7 @@ function LibraryPanel({ books, onChange }: { books: Book[]; onChange: () => void
           );
         })}
       </div>
-      {uploading && (
+      {uploading && canAdmin && (
         <EpubUpload
           userId={me.userId}
           onClose={() => setUploading(false)}
