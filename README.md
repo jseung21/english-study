@@ -47,6 +47,22 @@ supabase/migrations DB 스키마
 
 로컬 개발: `.env.local`에 위 값을 넣고 `npm install && npm run dev`.
 
+## 전자책(도서관) 추가하기
+
+퍼블릭 도메인 또는 공개 배포가 허용된 EPUB만 넣으세요 (저장소가 공개 상태입니다).
+
+```bash
+pip install beautifulsoup4 lxml pillow
+python3 scripts/epub_to_json.py 책.epub <book-id>      # public/ebooks/<book-id>/book.json, cover.jpg 생성
+```
+
+출력된 쪽수·단어 수로 Supabase에 등록:
+
+```sql
+insert into public.library_books (id, title, author, level, description, total_pages, word_count, cover_url, content_url)
+values ('<book-id>', '제목', '저자', '레벨', '소개', <쪽수>, <단어 수>, '/ebooks/<book-id>/cover.jpg', '/ebooks/<book-id>/book.json');
+```
+
 ## 교재 데이터
 
 교재 문장은 저작권이 있는 자료이므로 **이 저장소에 포함하지 않고** Supabase DB(로그인한 가족만 읽기 가능)에만 저장합니다.

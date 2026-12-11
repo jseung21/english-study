@@ -45,7 +45,30 @@ export type Book = {
   finished_on: string | null;
   rating: number | null;
   review: string | null;
+  library_book_id: string | null;
   created_at: string;
+};
+
+export type LibraryBook = {
+  id: string;
+  title: string;
+  author: string | null;
+  level: string | null;
+  description: string | null;
+  total_pages: number;
+  word_count: number | null;
+  cover_url: string | null;
+  content_url: string;
+};
+
+export type EbookContent = {
+  id: string;
+  title: string;
+  author: string;
+  words: number;
+  totalPages: number;
+  toc: { title: string; page: number }[];
+  pages: { c: number; p: string[] }[];
 };
 
 export type ReadingLog = {

@@ -22,7 +22,7 @@ const ADMIN_MENU: NavItem[] = [
 ];
 const ADMIN_NAV: NavItem[] = [...ADMIN_MENU, { href: "/settings", label: "설정", icon: "⚙️" }];
 
-const MEMBER_ONLY = ["/speak", "/books", "/diary"];
+const MEMBER_ONLY = ["/speak", "/books", "/diary", "/read"];
 
 export default function AppShell({ children }: { children: ReactNode }) {
   const { session, profile, loading } = useAuth();

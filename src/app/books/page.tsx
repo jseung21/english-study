@@ -1,17 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useMe } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { formatKo, todaySeoul } from "@/lib/date";
 import { speak } from "@/lib/speech";
-import type { Book, ReadingLog, Vocab } from "@/lib/types";
+import type { Book, LibraryBook, ReadingLog, Vocab } from "@/lib/types";
 
 const STATUS: Record<Book["status"], string> = { reading: "읽는 중", done: "다 읽음", wish: "읽고 싶은 책" };
 
 export default function BooksPage() {
   const me = useMe();
-  const [tab, setTab] = useState<"books" | "vocab">("books");
+  const [tab, setTab] = useState<"books" | "library" | "vocab">("books");
   const [books, setBooks] = useState<Book[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState<Book["status"]>("reading");
@@ -48,12 +49,17 @@ export default function BooksPage() {
         <TabBtn on={tab === "books"} onClick={() => setTab("books")}>
           내 책장
         </TabBtn>
+        <TabBtn on={tab === "library"} onClick={() => setTab("library")}>
+          📖 도서관
+        </TabBtn>
         <TabBtn on={tab === "vocab"} onClick={() => setTab("vocab")}>
           단어장
         </TabBtn>
       </div>
 
-      {tab === "vocab" ? (
+      {tab === "library" ? (
+        <LibraryPanel books={books} onChange={load} />
+      ) : tab === "vocab" ? (
         <VocabPanel books={books} />
       ) : book ? (
         <BookDetail book={book} onBack={() => setSelected(null)} onChange={load} />
@@ -104,6 +110,7 @@ export default function BooksPage() {
                     <div className="text-xs text-slate-500 mt-2">{b.current_page}쪽까지 읽음</div>
                   )}
                   {b.status === "done" && b.rating && <div className="text-sm mt-1">{"★".repeat(b.rating)}</div>}
+                  {b.library_book_id && <div className="chip mt-2 bg-emerald-50 text-emerald-700">📖 앱에서 읽기</div>}
                 </button>
               );
             })}
@@ -291,6 +298,11 @@ function BookDetail({ book, onBack, onChange }: { book: Book; onBack: () => void
             <p className="text-sm text-slate-500">
               {book.author ?? "저자 미상"} {book.level && `· ${book.level}`}
             </p>
+            {book.library_book_id && (
+              <a href={`/read#${book.id}`} className="btn-primary mt-3">
+                📖 {book.current_page > 1 ? `${book.current_page}쪽부터 이어 읽기` : "읽기 시작"}
+              </a>
+            )}
           </div>
           <select className="input w-auto ml-auto" value={book.status} onChange={(e) => setStatus(e.target.value as Book["status"])}>
             {(Object.keys(STATUS) as Book["status"][]).map((s) => (
@@ -537,6 +549,93 @@ function VocabPanel({ books }: { books: Book[] }) {
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+function LibraryPanel({ books, onChange }: { books: Book[]; onChange: () => void }) {
+  const router = useRouter();
+  const [list, setList] = useState<LibraryBook[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    supabase()
+      .from("library_books")
+      .select("*")
+      .order("created_at")
+      .then(({ data }) => setList((data as LibraryBook[]) ?? []));
+  }, []);
+
+  async function open(lib: LibraryBook) {
+    const mine = books.find((b) => b.library_book_id === lib.id);
+    if (mine) return router.push(`/read#${mine.id}`);
+    setBusy(lib.id);
+    const { data, error } = await supabase()
+      .from("books")
+      .insert({
+        title: lib.title,
+        author: lib.author,
+        level: lib.level,
+        total_pages: lib.total_pages,
+        current_page: 1,
+        status: "reading",
+        started_on: todaySeoul(),
+        library_book_id: lib.id,
+      })
+      .select("id")
+      .single();
+    setBusy(null);
+    if (error) return alert(error.message);
+    onChange();
+    router.push(`/read#${data.id}`);
+  }
+
+  if (!list) return <p className="text-slate-400">불러오는 중…</p>;
+  if (!list.length) return <div className="card p-8 text-center text-slate-500">아직 도서관에 책이 없어요.</div>;
+
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-slate-500">앱에서 바로 읽을 수 있는 영어 원서예요. 읽는 동안 단어를 누르면 뜻을 볼 수 있고, 읽은 쪽수와 시간이 자동으로 기록돼요.</p>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {list.map((lib) => {
+          const mine = books.find((b) => b.library_book_id === lib.id);
+          const pct = mine ? Math.round((mine.current_page / lib.total_pages) * 100) : 0;
+          return (
+            <div key={lib.id} className="card p-4 flex gap-4">
+              {lib.cover_url ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={lib.cover_url} alt="" className="w-24 h-32 object-cover rounded-lg shadow shrink-0" />
+              ) : (
+                <div className="w-24 h-32 rounded-lg bg-slate-100 flex items-center justify-center text-3xl shrink-0">📕</div>
+              )}
+              <div className="flex-1 min-w-0 flex flex-col">
+                <div className="font-bold leading-snug">{lib.title}</div>
+                <div className="text-sm text-slate-500">{lib.author}</div>
+                <div className="text-xs text-slate-400 mt-1">
+                  {lib.total_pages}쪽{lib.word_count ? ` · 약 ${Math.round(lib.word_count / 1000)}천 단어` : ""}
+                  {lib.level ? ` · ${lib.level}` : ""}
+                </div>
+                {lib.description && <p className="text-xs text-slate-600 mt-2 line-clamp-3">{lib.description}</p>}
+                <div className="mt-auto pt-3">
+                  {mine && (
+                    <div className="mb-2">
+                      <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                        <div className="h-full bg-sky-500" style={{ width: `${pct}%` }} />
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        {mine.current_page}/{lib.total_pages}쪽 · {pct}%{mine.status === "done" ? " · 완독 🎉" : ""}
+                      </div>
+                    </div>
+                  )}
+                  <button className="btn-primary w-full" onClick={() => open(lib)} disabled={busy === lib.id}>
+                    {mine ? "📖 이어 읽기" : busy === lib.id ? "준비 중…" : "📖 책장에 담고 읽기"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
