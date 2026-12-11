@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMe } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { addDays, diffDays, formatKo, streak, todaySeoul } from "@/lib/date";
@@ -18,18 +18,29 @@ export default function Dashboard() {
   const [readingNow, setReadingNow] = useState<{ title: string; current_page: number; total_pages: number | null }[]>([]);
 
   const uid = me.userId;
+  const [since, setSince] = useState(() => addDays(today, -83));
+  const needSince = useCallback((d: string) => setSince((cur) => (d < cur ? d : cur)), []);
   const currentDay = Math.min(90, Math.max(1, diffDays(today, me.speak_start_date) + 1));
 
   useEffect(() => {
     const sb = supabase();
-    const since = addDays(today, -83);
     (async () => {
-      const [sp, rl, de, fam, books] = await Promise.all([
+      const [fam, books] = await Promise.all([
+        sb.rpc("family_summary"),
+        sb.from("books").select("title,current_page,total_pages").eq("user_id", uid).eq("status", "reading").order("created_at", { ascending: false }).limit(3),
+      ]);
+      setFamily((fam.data as FamilyRow[]) ?? []);
+      setReadingNow(books.data ?? []);
+    })();
+  }, [uid]);
+
+  useEffect(() => {
+    const sb = supabase();
+    (async () => {
+      const [sp, rl, de] = await Promise.all([
         sb.from("speak_daily").select("log_date,reads").eq("user_id", uid).gte("log_date", since),
         sb.from("reading_logs").select("log_date,minutes").eq("user_id", uid).gte("log_date", since),
         sb.from("diary_entries").select("entry_date,word_count").eq("user_id", uid).gte("entry_date", since),
-        sb.rpc("family_summary"),
-        sb.from("books").select("title,current_page,total_pages").eq("user_id", uid).eq("status", "reading").order("created_at", { ascending: false }).limit(3),
       ]);
       const act: Record<string, DayActivity> = {};
       const get = (d: string) => (act[d] ??= { speak: 0, reading: 0, diary: false });
@@ -39,10 +50,8 @@ export default function Dashboard() {
         if (r.word_count > 0) get(r.entry_date).diary = true;
       });
       setActivity(act);
-      setFamily((fam.data as FamilyRow[]) ?? []);
-      setReadingNow(books.data ?? []);
     })();
-  }, [today, uid]);
+  }, [since, uid]);
 
   useEffect(() => {
     const sb = supabase();
@@ -119,16 +128,7 @@ export default function Dashboard() {
         </Link>
       </section>
 
-      <section className="card p-5">
-        <h2 className="section-title mb-3">최근 12주 학습 기록</h2>
-        <Heatmap activity={activity} today={today} />
-        <div className="flex gap-4 text-xs text-slate-500 mt-3">
-          <span>🟩 말하기</span>
-          <span>🟦 책읽기</span>
-          <span>🟨 일기</span>
-          <span className="ml-auto">진할수록 많이 한 날</span>
-        </div>
-      </section>
+      <MonthCalendar activity={activity} today={today} onNeedSince={needSince} />
 
       {family.length > 0 && (
         <section className="card p-5">
@@ -172,49 +172,155 @@ function Progress({ value, color = "bg-emerald-500" }: { value: number; color?: 
   );
 }
 
-function Heatmap({ activity, today }: { activity: Record<string, DayActivity>; today: string }) {
-  // 12주 × 7일. 마지막 열이 이번 주.
-  const dow = new Date(today + "T00:00:00Z").getUTCDay();
-  const end = addDays(today, 6 - dow);
-  const start = addDays(end, -83);
-  const cols: string[][] = [];
-  for (let w = 0; w < 12; w++) {
-    const col: string[] = [];
-    for (let d = 0; d < 7; d++) col.push(addDays(start, w * 7 + d));
-    cols.push(col);
+const WEEK = ["일", "월", "화", "수", "목", "금", "토"];
+
+function MonthCalendar({ activity, today, onNeedSince }: { activity: Record<string, DayActivity>; today: string; onNeedSince: (d: string) => void }) {
+  const thisMonth = today.slice(0, 7);
+  const [month, setMonth] = useState(thisMonth); // "YYYY-MM"
+  const [sel, setSel] = useState<string>(today);
+
+  const first = `${month}-01`;
+  const [y, m] = month.split("-").map(Number);
+  const daysInMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const lead = new Date(first + "T00:00:00Z").getUTCDay();
+  const cells: (string | null)[] = [...Array(lead).fill(null), ...Array.from({ length: daysInMonth }, (_, i) => addDays(first, i))];
+  while (cells.length % 7) cells.push(null);
+
+  useEffect(() => {
+    onNeedSince(first);
+  }, [first, onNeedSince]);
+
+  const shift = (k: number) => {
+    const d = new Date(Date.UTC(y, m - 1 + k, 1));
+    const next = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+    if (next > thisMonth) return;
+    setMonth(next);
+    setSel(next === thisMonth ? today : `${next}-01`);
+  };
+
+  // 이번 달 합계
+  let days = 0,
+    speak = 0,
+    reading = 0,
+    diary = 0;
+  for (const d of cells) {
+    const a = d ? activity[d] : undefined;
+    if (!a) continue;
+    if (a.speak > 0 || a.reading > 0 || a.diary) days++;
+    speak += a.speak;
+    reading += a.reading;
+    if (a.diary) diary++;
   }
+  const passed = month === thisMonth ? Number(today.slice(8, 10)) : daysInMonth;
+  const s = activity[sel];
+
   return (
-    <div className="flex gap-1 overflow-x-auto">
-      <div className="flex flex-col gap-1 text-[10px] text-slate-400 pr-1">
-        {["일", "월", "화", "수", "목", "금", "토"].map((d) => (
-          <div key={d} className="h-4 leading-4">
-            {d}
+    <section className="card p-5">
+      <div className="flex items-center gap-2 mb-3">
+        <h2 className="section-title">학습 달력</h2>
+        <div className="ml-auto flex items-center gap-1">
+          <button className="btn btn-sm px-2" onClick={() => shift(-1)} aria-label="이전 달">
+            ◀
+          </button>
+          <span className="w-24 text-center font-semibold">
+            {y}년 {m}월
+          </span>
+          <button className="btn btn-sm px-2 disabled:opacity-30" onClick={() => shift(1)} disabled={month >= thisMonth} aria-label="다음 달">
+            ▶
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-4 gap-2 mb-4 text-center">
+        <Stat label="학습한 날" value={`${days}/${passed}일`} tone="text-slate-800" />
+        <Stat label="말하기" value={`${speak.toLocaleString()}회`} tone="text-emerald-700" />
+        <Stat label="책읽기" value={`${reading.toLocaleString()}분`} tone="text-sky-700" />
+        <Stat label="일기" value={`${diary}편`} tone="text-amber-700" />
+      </div>
+
+      <div className="grid grid-cols-7 gap-1 text-center text-xs text-slate-400 mb-1">
+        {WEEK.map((w, i) => (
+          <div key={w} className={i === 0 ? "text-rose-400" : i === 6 ? "text-sky-400" : ""}>
+            {w}
           </div>
         ))}
       </div>
-      {cols.map((col, i) => (
-        <div key={i} className="flex flex-col gap-1">
-          {col.map((d) => {
-            const a = activity[d];
-            const future = d > today;
-            const parts = a ? [a.speak > 0, a.reading > 0, a.diary].filter(Boolean).length : 0;
-            const title = a ? `${d} · 말하기 ${a.speak}회 · 독서 ${a.reading}분 · 일기 ${a.diary ? "O" : "X"}` : d;
-            return (
-              <div key={d} title={title} className={`h-4 w-4 rounded-[3px] overflow-hidden flex flex-col ${future ? "opacity-30" : ""} ${d === today ? "ring-1 ring-slate-500" : ""}`}>
-                {parts === 0 ? (
-                  <div className="flex-1 bg-slate-100" />
-                ) : (
-                  <>
-                    {a!.speak > 0 && <div className={`flex-1 ${a!.speak >= 50 ? "bg-emerald-600" : "bg-emerald-300"}`} />}
-                    {a!.reading > 0 && <div className={`flex-1 ${a!.reading >= 20 ? "bg-sky-600" : "bg-sky-300"}`} />}
-                    {a!.diary && <div className="flex-1 bg-amber-400" />}
-                  </>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      ))}
+      <div className="grid grid-cols-7 gap-1">
+        {cells.map((d, i) => {
+          if (!d) return <div key={`e${i}`} />;
+          const a = activity[d];
+          const future = d > today;
+          const any = !!a && (a.speak > 0 || a.reading > 0 || a.diary);
+          const all = !!a && a.speak > 0 && a.reading > 0 && a.diary;
+          return (
+            <button
+              key={d}
+              disabled={future}
+              onClick={() => setSel(d)}
+              className={`relative aspect-square sm:aspect-auto sm:h-16 rounded-lg p-1 flex flex-col items-center justify-between text-xs transition ${
+                future ? "opacity-30" : any ? (all ? "bg-emerald-100" : "bg-emerald-50") : "bg-slate-50 hover:bg-slate-100"
+              } ${d === sel ? "ring-2 ring-emerald-500" : d === today ? "ring-1 ring-slate-400" : ""}`}
+            >
+              <span className={`font-medium ${d === today ? "text-emerald-700" : i % 7 === 0 ? "text-rose-500" : "text-slate-700"}`}>{Number(d.slice(8))}</span>
+              {any ? (
+                <span className="flex flex-col sm:flex-row sm:flex-wrap sm:justify-center gap-0.5 w-full items-center">
+                  {a!.speak > 0 && <Mark color="bg-emerald-500" strong={a!.speak >= 50} text={`${a!.speak}`} />}
+                  {a!.reading > 0 && <Mark color="bg-sky-500" strong={a!.reading >= 20} text={`${a!.reading}분`} />}
+                  {a!.diary && <Mark color="bg-amber-400" strong text="일기" />}
+                </span>
+              ) : (
+                <span className="h-2" />
+              )}
+              {all && <span className="absolute top-0.5 right-1 text-[10px]">⭐</span>}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-sm flex flex-wrap items-center gap-x-4 gap-y-1">
+        <b className="text-slate-700">{formatKo(sel)}</b>
+        {s && (s.speak > 0 || s.reading > 0 || s.diary) ? (
+          <>
+            <span className="text-emerald-700">🗣️ 말하기 {s.speak}회</span>
+            <span className="text-sky-700">📖 책읽기 {s.reading}분</span>
+            <span className="text-amber-700">✍️ 일기 {s.diary ? "썼어요" : "안 씀"}</span>
+          </>
+        ) : (
+          <span className="text-slate-400">{sel === today ? "아직 오늘 기록이 없어요." : "학습 기록이 없는 날이에요."}</span>
+        )}
+      </div>
+
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 mt-3">
+        <span className="flex items-center gap-1">
+          <i className="inline-block h-2 w-3 rounded-full bg-emerald-500" /> 말하기(회)
+        </span>
+        <span className="flex items-center gap-1">
+          <i className="inline-block h-2 w-3 rounded-full bg-sky-500" /> 책읽기(분)
+        </span>
+        <span className="flex items-center gap-1">
+          <i className="inline-block h-2 w-3 rounded-full bg-amber-400" /> 일기
+        </span>
+        <span className="ml-auto">⭐ 세 가지 모두 한 날</span>
+      </div>
+    </section>
+  );
+}
+
+function Stat({ label, value, tone }: { label: string; value: string; tone: string }) {
+  return (
+    <div className="rounded-lg bg-slate-50 py-2">
+      <div className={`font-bold text-sm sm:text-base ${tone}`}>{value}</div>
+      <div className="text-[11px] text-slate-500">{label}</div>
     </div>
+  );
+}
+
+/** 모바일: 색 막대 / 넓은 화면: 숫자 배지 */
+function Mark({ color, strong, text }: { color: string; strong: boolean; text: string }) {
+  return (
+    <>
+      <i className={`sm:hidden block h-1.5 w-4/5 rounded-full ${color} ${strong ? "" : "opacity-50"}`} />
+      <i className={`hidden sm:inline-block not-italic rounded px-1 text-[10px] leading-4 text-white ${color} ${strong ? "" : "opacity-70"}`}>{text}</i>
+    </>
   );
 }
