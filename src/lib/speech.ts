@@ -21,6 +21,31 @@ function pickVoice(): SpeechSynthesisVoice | null {
   return (cachedVoice = null);
 }
 
+let cachedKoVoice: SpeechSynthesisVoice | null | undefined;
+function pickKoVoice(): SpeechSynthesisVoice | null {
+  if (cachedKoVoice !== undefined) return cachedKoVoice;
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
+  const voices = window.speechSynthesis.getVoices();
+  if (voices.length === 0) return null;
+  return (cachedKoVoice = voices.find((v) => v.lang === "ko-KR" && /Google|Yuna|Sun-?Hi|Natural/i.test(v.name)) ?? voices.find((v) => v.lang.startsWith("ko")) ?? null);
+}
+
+/** 한국어 문장 읽기 (뜻 먼저 듣기용) */
+export function speakKo(text: string, rate = 1): Promise<void> {
+  return new Promise((resolve) => {
+    if (!canSpeak()) return resolve();
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "ko-KR";
+    u.rate = rate;
+    const v = pickKoVoice();
+    if (v) u.voice = v;
+    u.onend = () => resolve();
+    u.onerror = () => resolve();
+    window.speechSynthesis.speak(u);
+  });
+}
+
 export function canSpeak(): boolean {
   return typeof window !== "undefined" && "speechSynthesis" in window;
 }

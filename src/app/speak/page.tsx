@@ -1,11 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMe } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { fetchAll } from "@/lib/fetchAll";
 import { diffDays, formatKo, todaySeoul } from "@/lib/date";
-import { canRecognize, compareSpeech, listenOnce, speak, stopSpeaking } from "@/lib/speech";
+import { canRecognize, compareSpeech, listenOnce, speak, speakKo, stopSpeaking } from "@/lib/speech";
 import type { SpeakDay, SpeakProgress, SpeakSentence } from "@/lib/types";
 import SpeakTest, { type TestResult } from "@/components/SpeakTest";
 import { LessonPages, lessonPageCount } from "@/components/LessonViewer";
@@ -553,13 +553,107 @@ function FocusMode({
   const sc = useSpeechCheck(s.en, () => onBump(s.id, 1));
   const { reset } = sc;
 
+  // ── 전체 듣고 따라하기 (자동 진행) ──
+  const [auto, setAuto] = useState<null | { phase: "ko" | "listen" | "follow" | "done"; rep: number; until: number; dur: number }>(null);
+  const [showAutoOpt, setShowAutoOpt] = useState(false);
+  const [opt, setOpt] = useState(() => {
+    const def = { repeat: 2, gap: 1.5, koFirst: false, autoCount: false };
+    if (typeof window === "undefined") return def;
+    try {
+      return { ...def, ...JSON.parse(localStorage.getItem("shadow-opt") || "{}") };
+    } catch {
+      return def;
+    }
+  });
+  const autoToken = useRef(0);
+  const autoRunning = useRef(false);
+  const [now, setNow] = useState(0);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("shadow-opt", JSON.stringify(opt));
+    } catch {}
+  }, [opt]);
+
+  // 따라 말하기 남은 시간 표시용
+  useEffect(() => {
+    if (auto?.phase !== "follow") return;
+    const t = setInterval(() => setNow(Date.now()), 100);
+    return () => clearInterval(t);
+  }, [auto?.phase]);
+
+  const stopAuto = useCallback(() => {
+    autoToken.current++;
+    autoRunning.current = false;
+    stopSpeaking();
+    setAuto(null);
+  }, []);
+
+  async function startAuto(from: number) {
+    stopSpeaking();
+    const token = ++autoToken.current;
+    autoRunning.current = true;
+    setShowAutoOpt(false);
+    const alive = () => autoToken.current === token;
+    const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+    for (let i = from; i < list.length; i++) {
+      if (!alive()) return;
+      const cur = list[i];
+      setIndex(i);
+      if (opt.koFirst && cur.ko) {
+        setAuto({ phase: "ko", rep: 0, until: 0, dur: 0 });
+        await speakKo(cur.ko.replace(/\n/g, " "), 1.05);
+        if (!alive()) return;
+        await wait(300);
+      }
+      for (let r = 1; r <= opt.repeat; r++) {
+        if (!alive()) return;
+        setAuto({ phase: "listen", rep: r, until: 0, dur: 0 });
+        const t0 = Date.now();
+        await speak(cur.en, rate);
+        if (!alive()) return;
+        // 따라 말할 시간 = 들은 시간 × 배수 (최소 1.5초)
+        const spoken = Math.max(800, Date.now() - t0);
+        const dur = Math.min(15000, Math.max(1500, spoken * opt.gap));
+        setNow(Date.now());
+        setAuto({ phase: "follow", rep: r, until: Date.now() + dur, dur });
+        await wait(dur);
+        if (!alive()) return;
+        if (opt.autoCount) onBump(cur.id, 1);
+      }
+    }
+    if (alive()) {
+      autoRunning.current = false;
+      setAuto({ phase: "done", rep: 0, until: 0, dur: 0 });
+    }
+  }
+
+  // 화면을 닫으면 자동 진행도 멈춤
+  useEffect(() => () => {
+    autoToken.current++;
+    stopSpeaking();
+  }, []);
+
   useEffect(() => {
     reset();
-    speak(s.en, rate);
+    if (!autoRunning.current) speak(s.en, rate);
   }, [s.id, s.en, rate, reset]);
+
+  /** 수동으로 이동하면 자동 진행은 멈춘다 */
+  const go = (i: number) => {
+    if (autoRunning.current) stopAuto();
+    setIndex(i);
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (autoRunning.current) {
+        if (e.key === "Escape" || e.code === "Space") {
+          e.preventDefault();
+          stopAuto();
+        }
+        return;
+      }
       if (e.code === "Space") {
         e.preventDefault();
         onBump(s.id, 1);
@@ -570,14 +664,74 @@ function FocusMode({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [s, index, list.length, onBump, onClose, setIndex, rate]);
+  }, [s, index, list.length, onBump, onClose, setIndex, rate, stopAuto]);
+
+  const running = !!auto && auto.phase !== "done";
+  const followLeft = auto?.phase === "follow" ? Math.max(0, auto.until - now) : 0;
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900 text-white flex flex-col">
-      <div className="flex items-center justify-between p-4 text-sm text-slate-300">
+      <div className="flex items-center gap-2 p-4 text-sm text-slate-300">
         <span>
           {index + 1} / {list.length}
         </span>
+        <div className="ml-auto relative">
+          {running ? (
+            <button onClick={stopAuto} className="rounded-full bg-rose-600 px-4 py-2 font-semibold text-white">
+              ■ 따라하기 멈추기
+            </button>
+          ) : (
+            <button onClick={() => setShowAutoOpt((v) => !v)} className="rounded-full bg-sky-600 px-4 py-2 font-semibold text-white hover:bg-sky-500">
+              🎧 전체 듣고 따라하기
+            </button>
+          )}
+          {showAutoOpt && !running && (
+            <div className="absolute right-0 top-12 z-10 w-72 rounded-2xl bg-white p-4 text-left text-slate-800 shadow-xl space-y-3">
+              <div className="font-semibold">🎧 전체 듣고 따라하기</div>
+              <p className="text-xs text-slate-500">문장을 차례로 들려주고, 듣고 나면 따라 말할 시간을 줘요. 끝까지 자동으로 넘어가요.</p>
+              <div>
+                <div className="label">한 문장 반복</div>
+                <div className="flex gap-1">
+                  {[1, 2, 3].map((n) => (
+                    <button key={n} onClick={() => setOpt({ ...opt, repeat: n })} className={`flex-1 rounded-lg py-1.5 text-sm ${opt.repeat === n ? "bg-sky-600 text-white" : "bg-slate-100"}`}>
+                      {n}번
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div className="label">따라 말할 시간</div>
+                <div className="flex gap-1">
+                  {[
+                    { v: 1, l: "짧게" },
+                    { v: 1.5, l: "보통" },
+                    { v: 2.2, l: "길게" },
+                  ].map((g) => (
+                    <button key={g.v} onClick={() => setOpt({ ...opt, gap: g.v })} className={`flex-1 rounded-lg py-1.5 text-sm ${opt.gap === g.v ? "bg-sky-600 text-white" : "bg-slate-100"}`}>
+                      {g.l}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={opt.koFirst} onChange={(e) => setOpt({ ...opt, koFirst: e.target.checked })} />
+                한국어 뜻 먼저 듣기
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={opt.autoCount} onChange={(e) => setOpt({ ...opt, autoCount: e.target.checked })} />
+                따라 말할 때마다 +1 자동 기록
+              </label>
+              <div className="flex gap-2 pt-1">
+                <button className="flex-1 rounded-xl bg-sky-600 py-2.5 font-semibold text-white" onClick={() => startAuto(index)}>
+                  ▶ 여기부터
+                </button>
+                <button className="flex-1 rounded-xl bg-slate-800 py-2.5 font-semibold text-white" onClick={() => startAuto(0)}>
+                  ⏮ 처음부터
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
         <button onClick={onClose} className="text-2xl leading-none px-2">
           ✕
         </button>
@@ -591,19 +745,57 @@ function FocusMode({
         <div className="mt-6 scale-150">
           <Dots count={count} target={target} />
         </div>
+        {auto && (
+          <div className="mt-8 w-full max-w-md">
+            {auto.phase === "done" ? (
+              <div className="rounded-2xl bg-emerald-600/20 px-4 py-3 text-emerald-200">
+                🎉 전체 {list.length}문장 따라하기 끝!{" "}
+                <button className="underline ml-1" onClick={() => startAuto(0)}>
+                  한 번 더
+                </button>
+              </div>
+            ) : (
+              <div className={`rounded-2xl px-4 py-3 ${auto.phase === "follow" ? "bg-amber-500/20 text-amber-100" : "bg-sky-500/20 text-sky-100"}`}>
+                <div className="font-semibold text-lg">
+                  {auto.phase === "ko" ? "🇰🇷 뜻 듣는 중…" : auto.phase === "listen" ? "🔊 잘 들어 보세요" : "🗣️ 따라 말해 보세요!"}
+                  {auto.phase !== "ko" && opt.repeat > 1 && <span className="ml-2 text-sm font-normal opacity-80">({auto.rep}/{opt.repeat})</span>}
+                </div>
+                <div className="mt-2 h-1.5 rounded-full bg-white/15 overflow-hidden">
+                  <div
+                    className={`h-full ${auto.phase === "follow" ? "bg-amber-400" : "bg-sky-400 animate-pulse"}`}
+                    style={{ width: auto.phase === "follow" ? `${(followLeft / auto.dur) * 100}%` : "100%" }}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         <div className="w-full max-w-xl text-left text-slate-800">
           <SpeechResult result={sc.result} err={sc.err} />
         </div>
       </div>
       <div className="p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] grid grid-cols-4 gap-2 max-w-xl w-full mx-auto">
-        <button className="rounded-xl bg-slate-700 py-4" onClick={() => setIndex(Math.max(0, index - 1))} disabled={index === 0}>
+        <button className="rounded-xl bg-slate-700 py-4" onClick={() => go(Math.max(0, index - 1))} disabled={index === 0}>
           ◀ 이전
         </button>
-        <button className="rounded-xl bg-slate-700 py-4" onClick={() => speak(s.en, rate)}>
+        <button
+          className="rounded-xl bg-slate-700 py-4"
+          onClick={() => {
+            if (autoRunning.current) stopAuto();
+            speak(s.en, rate);
+          }}
+        >
           🔊 듣기
         </button>
         {canRecognize() ? (
-          <button className={`rounded-xl py-4 ${sc.listening ? "bg-rose-600 animate-pulse" : "bg-slate-700"}`} onClick={sc.check} disabled={sc.listening}>
+          <button
+            className={`rounded-xl py-4 ${sc.listening ? "bg-rose-600 animate-pulse" : "bg-slate-700"}`}
+            onClick={() => {
+              if (autoRunning.current) stopAuto();
+              sc.check();
+            }}
+            disabled={sc.listening}
+          >
             🎤 말하기
           </button>
         ) : (
@@ -611,7 +803,7 @@ function FocusMode({
             👀 가리기
           </button>
         )}
-        <button className="rounded-xl bg-slate-700 py-4" onClick={() => setIndex(Math.min(list.length - 1, index + 1))} disabled={index === list.length - 1}>
+        <button className="rounded-xl bg-slate-700 py-4" onClick={() => go(Math.min(list.length - 1, index + 1))} disabled={index === list.length - 1}>
           다음 ▶
         </button>
         <button className="col-span-4 rounded-xl bg-emerald-600 py-5 text-xl font-bold" onClick={() => onBump(s.id, 1)}>
