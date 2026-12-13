@@ -10,6 +10,7 @@ import type { Book, LibraryBook, ReadingLog, Vocab } from "@/lib/types";
 import { coverUrls } from "@/lib/library";
 import EpubUpload from "@/components/EpubUpload";
 import LibraryEdit from "@/components/LibraryEdit";
+import { DifficultyStars } from "@/components/Difficulty";
 
 const STATUS: Record<Book["status"], string> = { reading: "읽는 중", done: "다 읽음", wish: "읽고 싶은 책" };
 
@@ -21,7 +22,7 @@ export default function BooksPage() {
   const [filter, setFilter] = useState<Book["status"]>("reading");
   const [adding, setAdding] = useState(false);
   const [todayMin, setTodayMin] = useState(0);
-  const [intro, setIntro] = useState<Record<string, string>>({}); // 도서관 책 소개 (library_book_id → description)
+  const [intro, setIntro] = useState<Record<string, { description: string | null; difficulty: number | null }>>({}); // 도서관 책 소개·난이도
 
   const load = useCallback(async () => {
     const sb = supabase();
@@ -34,8 +35,8 @@ export default function BooksPage() {
     setTodayMin((logs ?? []).reduce((s, l) => s + l.minutes, 0));
     const libIds = [...new Set(list.map((b) => b.library_book_id).filter((x): x is string => !!x))];
     if (libIds.length) {
-      const { data: libs } = await sb.from("library_books").select("id,description").in("id", libIds);
-      setIntro(Object.fromEntries((libs ?? []).filter((l) => l.description).map((l) => [l.id, l.description as string])));
+      const { data: libs } = await sb.from("library_books").select("id,description,difficulty").in("id", libIds);
+      setIntro(Object.fromEntries((libs ?? []).map((l) => [l.id, { description: l.description as string | null, difficulty: l.difficulty as number | null }])));
     }
   }, [me.userId]);
 
@@ -72,7 +73,13 @@ export default function BooksPage() {
       ) : tab === "vocab" ? (
         <VocabPanel books={books} />
       ) : book ? (
-        <BookDetail book={book} intro={book.library_book_id ? intro[book.library_book_id] : undefined} onBack={() => setSelected(null)} onChange={load} />
+        <BookDetail
+          book={book}
+          intro={book.library_book_id ? (intro[book.library_book_id]?.description ?? undefined) : undefined}
+          difficulty={book.library_book_id ? intro[book.library_book_id]?.difficulty : null}
+          onBack={() => setSelected(null)}
+          onChange={load}
+        />
       ) : (
         <>
           <div className="flex flex-wrap items-center gap-2">
@@ -107,6 +114,11 @@ export default function BooksPage() {
                   <div className="text-sm text-slate-500">
                     {b.author ?? "저자 미상"} {b.level && <span className="chip ml-1">{b.level}</span>}
                   </div>
+                  {b.library_book_id && intro[b.library_book_id]?.difficulty && (
+                    <div className="mt-1">
+                      <DifficultyStars value={intro[b.library_book_id].difficulty} />
+                    </div>
+                  )}
                   {b.total_pages ? (
                     <>
                       <div className="mt-3 h-2 rounded-full bg-slate-100 overflow-hidden">
@@ -120,8 +132,8 @@ export default function BooksPage() {
                     <div className="text-xs text-slate-500 mt-2">{b.current_page}쪽까지 읽음</div>
                   )}
                   {b.status === "done" && b.rating && <div className="text-sm mt-1">{"★".repeat(b.rating)}</div>}
-                  {b.library_book_id && intro[b.library_book_id] && (
-                    <p className="text-xs text-slate-600 mt-2 leading-relaxed line-clamp-3">{intro[b.library_book_id]}</p>
+                  {b.library_book_id && intro[b.library_book_id]?.description && (
+                    <p className="text-xs text-slate-600 mt-2 leading-relaxed line-clamp-3">{intro[b.library_book_id].description}</p>
                   )}
                   {b.library_book_id && <div className="chip mt-2 bg-emerald-50 text-emerald-700">📖 앱에서 읽기</div>}
                 </button>
@@ -205,7 +217,19 @@ function AddBook({ onDone }: { onDone: (id?: string) => void }) {
   );
 }
 
-function BookDetail({ book, intro, onBack, onChange }: { book: Book; intro?: string; onBack: () => void; onChange: () => void }) {
+function BookDetail({
+  book,
+  intro,
+  difficulty,
+  onBack,
+  onChange,
+}: {
+  book: Book;
+  intro?: string;
+  difficulty?: number | null;
+  onBack: () => void;
+  onChange: () => void;
+}) {
   const [logs, setLogs] = useState<ReadingLog[]>([]);
   const [words, setWords] = useState<Vocab[]>([]);
   const [log, setLog] = useState({ log_date: todaySeoul(), page_to: "", minutes: "", memo: "" });
@@ -311,6 +335,11 @@ function BookDetail({ book, intro, onBack, onChange }: { book: Book; intro?: str
             <p className="text-sm text-slate-500">
               {book.author ?? "저자 미상"} {book.level && `· ${book.level}`}
             </p>
+            {difficulty ? (
+              <div className="mt-1">
+                <DifficultyStars value={difficulty} size="md" />
+              </div>
+            ) : null}
             {intro && <p className="mt-2 max-w-2xl text-sm text-slate-600 leading-relaxed whitespace-pre-line">{intro}</p>}
             {book.library_book_id && (
               <a href={`/read#${book.id}`} className="btn-primary mt-3">
@@ -680,6 +709,17 @@ function LibraryPanel({ books, onChange }: { books: Book[]; onChange: () => void
                   <div className="font-bold leading-snug">{lib.title}</div>
                 )}
                 <div className="text-sm text-slate-500">{lib.author}</div>
+                {lib.difficulty ? (
+                  <div className="mt-1">
+                    <DifficultyStars value={lib.difficulty} />
+                  </div>
+                ) : (
+                  canAdmin && (
+                    <button type="button" className="mt-1 text-xs text-amber-600 hover:underline" onClick={() => setEditing(lib)}>
+                      ☆ 난이도 정하기
+                    </button>
+                  )
+                )}
                 <div className="text-xs text-slate-400 mt-1">
                   {lib.total_pages}쪽{lib.word_count ? ` · 약 ${(lib.word_count / 1000).toFixed(lib.word_count < 10000 ? 1 : 0)}천 단어` : ""}
                   {lib.level ? ` · ${lib.level}` : ""}

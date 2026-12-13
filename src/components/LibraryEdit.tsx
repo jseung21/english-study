@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { makeCover } from "@/lib/epub";
 import type { LibraryBook } from "@/lib/types";
+import { DifficultyPicker } from "@/components/Difficulty";
 
 /** 도서관 책 정보 수정 (관리자 전용) */
 export default function LibraryEdit({
@@ -27,6 +28,7 @@ export default function LibraryEdit({
     level: lib.level ?? "",
     description: lib.description ?? "",
   });
+  const [difficulty, setDifficulty] = useState<number | null>(lib.difficulty ?? null);
   const [newCover, setNewCover] = useState<Blob | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -60,7 +62,8 @@ export default function LibraryEdit({
     form.title.trim() !== lib.title ||
     form.author.trim() !== (lib.author ?? "") ||
     form.level.trim() !== (lib.level ?? "") ||
-    form.description.trim() !== (lib.description ?? "");
+    form.description.trim() !== (lib.description ?? "") ||
+    difficulty !== (lib.difficulty ?? null);
 
   async function save() {
     if (!form.title.trim()) return setErr("제목을 입력해 주세요.");
@@ -73,6 +76,7 @@ export default function LibraryEdit({
         author: form.author.trim() || null,
         level: form.level.trim() || null,
         description: form.description.trim() || null,
+        difficulty,
       };
       let uploaded: string | null = null;
       if (newCover) {
@@ -148,6 +152,11 @@ export default function LibraryEdit({
                 <input className="input" placeholder="예: AR 4.5, 초등 고학년" value={form.level} onChange={(e) => setForm({ ...form, level: e.target.value })} />
               </div>
             </div>
+          </div>
+
+          <div>
+            <label className="label">난이도 (별 5개 기준)</label>
+            <DifficultyPicker value={difficulty} onChange={setDifficulty} />
           </div>
 
           <div>

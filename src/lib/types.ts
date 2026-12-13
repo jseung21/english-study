@@ -55,6 +55,7 @@ export type LibraryBook = {
   author: string | null;
   level: string | null;
   description: string | null;
+  difficulty: number | null; // 난이도 별 1~5 (관리자 설정)
   total_pages: number;
   word_count: number | null;
   cover_url: string | null;
