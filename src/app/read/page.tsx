@@ -9,9 +9,15 @@ import { speak, stopSpeaking } from "@/lib/speech";
 import { loadEbook } from "@/lib/library";
 import { loadDict, lookupWord, type DictResult } from "@/lib/dict";
 import type { Book, EbookContent, LibraryBook } from "@/lib/types";
+import InkLayer, { type InkTool, type Stroke } from "@/components/InkLayer";
 
 type Def = { lemma: string; pos: string; meaning: string; sentence_ko: string };
 type Sel = { word: string; sentence: string };
+
+type InkRec = { font: number; width: number; strokes: Stroke[] };
+const PEN_COLORS = ["#1f2937", "#dc2626", "#2563eb", "#16a34a"];
+const HL_COLORS = ["#facc15", "#4ade80", "#f472b6"];
+const PEN_WIDTHS = [2, 3.5, 6];
 
 const IDLE_LIMIT = 180; // 3분 이상 조작이 없으면 독서 시간에서 제외
 const RATES = [
@@ -63,6 +69,20 @@ export default function ReaderPage() {
   const ttsToken = useRef(0);
   const touchX = useRef<number | null>(null);
 
+  // ── 자유 펜 ──
+  const [ink, setInk] = useState<Record<number, InkRec>>({});
+  const [penMode, setPenMode] = useState(false);
+  const [tool, setTool] = useState<InkTool>({ kind: "pen", color: PEN_COLORS[1], width: PEN_WIDTHS[1] });
+  const [fingerDraw, setFingerDraw] = useState(true);
+  const [inkHidden, setInkHidden] = useState(false);
+  const [articleW, setArticleW] = useState(0);
+  const articleRef = useRef<HTMLElement | null>(null);
+  const undoStack = useRef<Stroke[][]>([]);
+  const redoStack = useRef<Stroke[][]>([]);
+  const [hist, setHist] = useState({ u: 0, r: 0 });
+  const inkRef = useRef<Record<number, InkRec>>({});
+  const inkSaveTimers = useRef<Record<number, ReturnType<typeof setTimeout>>>({});
+
   // 초기 로드
   useEffect(() => {
     const id = window.location.hash.slice(1);
@@ -74,6 +94,11 @@ export default function ReaderPage() {
       const pref = JSON.parse(localStorage.getItem("reader-ui") ?? "{}");
       if (typeof pref.font === "number") setFont(pref.font);
       if (typeof pref.sepia === "boolean") setSepia(pref.sepia);
+      try {
+        const t = JSON.parse(localStorage.getItem("ink-tool") || "null");
+        if (t && typeof t.color === "string") setTool(t);
+        if (localStorage.getItem("ink-finger") === "0") setFingerDraw(false);
+      } catch {}
       if (typeof pref.rate === "number" && pref.rate >= 0.5 && pref.rate <= 1.5) {
         setRate(pref.rate);
         rateRef.current = pref.rate;
@@ -114,6 +139,98 @@ export default function ReaderPage() {
       localStorage.setItem("reader-ui", JSON.stringify({ font, sepia, rate }));
     } catch {}
   }, [font, sepia, rate]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("ink-tool", JSON.stringify(tool));
+      localStorage.setItem("ink-finger", fingerDraw ? "1" : "0");
+    } catch {}
+  }, [tool, fingerDraw]);
+
+  // 이 책의 펜 기록 불러오기
+  useEffect(() => {
+    if (!book) return;
+    supabase()
+      .from("reader_ink")
+      .select("page,font,width,strokes")
+      .eq("book_id", book.id)
+      .then(({ data }) => {
+        const m: Record<number, InkRec> = {};
+        for (const r of data ?? []) m[r.page] = { font: r.font, width: r.width, strokes: (r.strokes as Stroke[]) ?? [] };
+        inkRef.current = m;
+        setInk(m);
+      });
+  }, [book]);
+
+  // 본문 폭 측정 (그림 좌표 보정용)
+  useEffect(() => {
+    const el = articleRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setArticleW(el.clientWidth));
+    ro.observe(el);
+    setArticleW(el.clientWidth);
+    return () => ro.disconnect();
+  }, [content]);
+
+  // 쪽이 바뀌면 되돌리기 기록은 새로 시작
+  useEffect(() => {
+    undoStack.current = [];
+    redoStack.current = [];
+    setHist({ u: 0, r: 0 });
+  }, [page]);
+
+  const persistInk = useCallback(
+    (pg: number, rec: InkRec | null) => {
+      if (!book) return;
+      clearTimeout(inkSaveTimers.current[pg]);
+      inkSaveTimers.current[pg] = setTimeout(async () => {
+        const sb = supabase();
+        if (!rec || rec.strokes.length === 0) await sb.from("reader_ink").delete().eq("book_id", book.id).eq("page", pg);
+        else
+          await sb
+            .from("reader_ink")
+            .upsert({ book_id: book.id, page: pg, font: rec.font, width: rec.width, strokes: rec.strokes, updated_at: new Date().toISOString() }, { onConflict: "book_id,page" });
+      }, 700);
+    },
+    [book],
+  );
+
+  const applyStrokes = useCallback(
+    (next: Stroke[], from: "draw" | "undo" | "redo" = "draw") => {
+      const pg = pageRef.current;
+      const cur = inkRef.current[pg];
+      const before = cur?.strokes ?? [];
+      if (from === "draw") {
+        undoStack.current.push(before);
+        if (undoStack.current.length > 100) undoStack.current.shift();
+        redoStack.current = [];
+      } else if (from === "undo") redoStack.current.push(before);
+      else undoStack.current.push(before);
+      const copy = { ...inkRef.current };
+      if (next.length === 0) {
+        delete copy[pg];
+        persistInk(pg, null);
+      } else {
+        const rec: InkRec = { font: cur?.font ?? font, width: cur?.width ?? (articleRef.current?.clientWidth || articleW || 600), strokes: next };
+        copy[pg] = rec;
+        persistInk(pg, rec);
+      }
+      inkRef.current = copy;
+      setInk(copy);
+      setHist({ u: undoStack.current.length, r: redoStack.current.length });
+    },
+    [font, articleW, persistInk],
+  );
+
+  const undoInk = useCallback(() => {
+    const prev = undoStack.current.pop();
+    if (prev !== undefined) applyStrokes(prev, "undo");
+  }, [applyStrokes]);
+
+  const redoInk = useCallback(() => {
+    const nxt = redoStack.current.pop();
+    if (nxt !== undefined) applyStrokes(nxt, "redo");
+  }, [applyStrokes]);
 
   function changeRate(v: number) {
     setRate(v); // 읽는 중이면 다음 문장부터 바로 적용
@@ -210,13 +327,32 @@ export default function ReaderPage() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (penMode && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        return e.shiftKey ? redoInk() : undoInk();
+      }
+      if (penMode && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+        e.preventDefault();
+        return redoInk();
+      }
+      if (e.key === "Escape" && penMode) return setPenMode(false);
       if (e.key === "ArrowRight") go(pageRef.current + 1);
       else if (e.key === "ArrowLeft") go(pageRef.current - 1);
       else if (e.key === "Escape") setSel(null);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [go]);
+  }, [go, penMode, undoInk, redoInk]);
+
+  function togglePen() {
+    if (penMode) return setPenMode(false);
+    stopTts();
+    setSel(null);
+    setInkHidden(false);
+    const rec = ink[pageRef.current];
+    if (rec && rec.font !== font) setFont(rec.font); // 그때 글자 크기로 맞춰야 그림이 글자와 맞음
+    setPenMode(true);
+  }
 
   async function exit() {
     stopTts();
@@ -284,6 +420,10 @@ export default function ReaderPage() {
   if (!content || !book || !pg) return <div className="fixed inset-0 z-40 bg-white flex items-center justify-center text-slate-400">책을 펼치는 중…</div>;
 
   const pct = Math.round((page / content.totalPages) * 100);
+  const inkRec = ink[page];
+  const inkScale = inkRec && articleW ? articleW / inkRec.width : 1;
+  const inkFontMismatch = !!inkRec && inkRec.font !== font;
+  const inkWidthMismatch = !!inkRec && !!articleW && Math.abs(articleW - inkRec.width) > 8;
   const bg = sepia ? "bg-[#f6efe1] text-[#3b2f20]" : "bg-white text-slate-800";
 
   return (
@@ -294,16 +434,31 @@ export default function ReaderPage() {
           ← 책장
         </button>
         <div className="flex-1 min-w-0 text-center text-xs leading-tight">
-          <div className="font-semibold truncate">{content.title}</div>
-          <div className="opacity-60 truncate">{chapter?.title}</div>
+          <div className="hidden min-[440px]:block">
+            <div className="font-semibold truncate">{content.title}</div>
+            <div className="opacity-60 truncate">{chapter?.title}</div>
+          </div>
         </div>
         <button className="px-2 py-1 text-sm rounded hover:bg-black/5" onClick={() => setShowToc(true)} title="목차">
           ☰
         </button>
-        <button className="px-2 py-1 text-sm rounded hover:bg-black/5" onClick={() => setFont((f) => Math.max(14, f - 2))} title="글자 작게">
+        <button
+          className={`px-2 py-1 text-sm rounded rounded-lg ${penMode ? "bg-rose-600 text-white" : "hover:bg-black/5"}`}
+          onClick={togglePen}
+          title={penMode ? "펜 끝내기" : "펜으로 쓰기·표시하기"}
+          aria-pressed={penMode}
+        >
+          ✏️
+        </button>
+        {inkRec && !penMode && (
+          <button className="px-2 py-1 text-sm rounded hover:bg-black/5" onClick={() => setInkHidden((v) => !v)} title={inkHidden ? "그림 보이기" : "그림 숨기기"}>
+            {inkHidden ? "🙈" : "👁"}
+          </button>
+        )}
+        <button className="px-2 py-1 text-sm rounded hover:bg-black/5 disabled:opacity-30" disabled={penMode} onClick={() => setFont((f) => Math.max(14, f - 2))} title="글자 작게">
           A−
         </button>
-        <button className="px-2 py-1 text-sm rounded hover:bg-black/5" onClick={() => setFont((f) => Math.min(30, f + 2))} title="글자 크게">
+        <button className="px-2 py-1 text-sm rounded hover:bg-black/5 disabled:opacity-30" disabled={penMode} onClick={() => setFont((f) => Math.min(30, f + 2))} title="글자 크게">
           A+
         </button>
         <button className="px-2 py-1 text-sm rounded hover:bg-black/5" onClick={() => setSepia((s) => !s)} title="종이 색">
@@ -347,15 +502,41 @@ export default function ReaderPage() {
       {/* 본문 */}
       <div
         className="flex-1 overflow-y-auto"
-        onTouchStart={(e) => (touchX.current = e.touches[0].clientX)}
+        onTouchStart={(e) => (touchX.current = penMode ? null : e.touches[0].clientX)}
         onTouchEnd={(e) => {
-          if (touchX.current === null) return;
+          if (touchX.current === null || penMode) return;
           const dx = e.changedTouches[0].clientX - touchX.current;
           touchX.current = null;
           if (Math.abs(dx) > 70) go(page + (dx < 0 ? 1 : -1));
         }}
       >
-        <article className="mx-auto max-w-2xl pl-8 pr-5 sm:px-10 py-8" style={{ fontSize: font, lineHeight: 1.75, fontFamily: "Georgia, 'Times New Roman', serif" }}>
+        {inkRec && !inkHidden && (inkFontMismatch || inkWidthMismatch) && (
+          <div className="mx-auto max-w-2xl px-5 pt-3">
+            <div className="rounded-lg bg-amber-50 text-amber-800 text-xs px-3 py-2 flex items-center gap-2" style={{ fontFamily: "system-ui, sans-serif" }}>
+              ✏️ 이 쪽 그림은 {inkFontMismatch ? `글자 크기 ${inkRec.font}에서` : "다른 화면 크기에서"} 그려서 글자와 어긋날 수 있어요.
+              {inkFontMismatch && (
+                <button className="ml-auto shrink-0 rounded bg-amber-500 px-2 py-1 font-semibold text-white" onClick={() => setFont(inkRec.font)}>
+                  그때 크기로 보기
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        <article
+          ref={articleRef}
+          className={`relative mx-auto max-w-2xl pl-8 pr-5 sm:px-10 py-8 ${penMode ? "select-none" : ""}`}
+          style={{ fontSize: font, lineHeight: 1.75, fontFamily: "Georgia, 'Times New Roman', serif" }}
+        >
+          <InkLayer
+            strokes={inkRec?.strokes ?? []}
+            onChange={(next) => applyStrokes(next)}
+            active={penMode}
+            tool={tool}
+            scaleX={inkScale}
+            fingerDraw={fingerDraw}
+            onPenDetected={() => fingerDraw && setFingerDraw(false)}
+            hidden={inkHidden && !penMode}
+          />
           {isChapterStart && (
             <h2 className="text-center mb-8" style={{ fontSize: font * 1.25 }}>
               {chapter!.title.split(" · ").map((t, i) => (
@@ -390,10 +571,82 @@ export default function ReaderPage() {
             );
           })}
           <p className="text-center text-xs opacity-40 mt-10">
-            단어를 누르면 뜻 · 단락 옆 ▶ 를 누르면 그 단락만 듣기 · ← → 키나 좌우로 밀어서 쪽 넘김
+            단어를 누르면 뜻 · 단락 옆 ▶ 를 누르면 그 단락만 듣기 · ✏️ 로 펜 쓰기 · ← → 키나 좌우로 밀어서 쪽 넘김
           </p>
         </article>
       </div>
+
+      {/* 펜 도구 */}
+      {penMode && (
+        <div
+          className={`shrink-0 border-t ${sepia ? "border-[#e6dcc6] bg-[#efe6d2]" : "border-slate-200 bg-slate-50"} px-2 py-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-2`}
+          style={{ fontFamily: "system-ui, sans-serif" }}
+        >
+          <div className="flex items-center gap-1" aria-label="펜 색">
+            {PEN_COLORS.map((c) => (
+              <button
+                key={c}
+                onClick={() => setTool({ kind: "pen", color: c, width: tool.kind === "pen" ? tool.width : PEN_WIDTHS[1] })}
+                className={`h-7 w-7 rounded-full border-2 ${tool.kind === "pen" && tool.color === c ? "border-slate-900 scale-110" : "border-white"}`}
+                style={{ background: c }}
+                title="펜"
+              />
+            ))}
+          </div>
+          <div className="flex items-center gap-1" aria-label="형광펜">
+            {HL_COLORS.map((c) => (
+              <button
+                key={c}
+                onClick={() => setTool({ kind: "hl", color: c, width: 18 })}
+                className={`h-7 w-9 rounded-md border-2 text-[11px] font-bold text-slate-700 ${tool.kind === "hl" && tool.color === c ? "border-slate-900 scale-110" : "border-white"}`}
+                style={{ background: c + "88" }}
+                title="형광펜"
+              >
+                H
+              </button>
+            ))}
+          </div>
+          {tool.kind === "pen" && (
+            <div className="flex items-center gap-1" aria-label="굵기">
+              {PEN_WIDTHS.map((w) => (
+                <button key={w} onClick={() => setTool({ ...tool, width: w })} className={`h-7 w-7 rounded-lg flex items-center justify-center ${tool.width === w ? "bg-white ring-2 ring-slate-800" : "hover:bg-white"}`} title="굵기">
+                  <span className="rounded-full bg-slate-800" style={{ width: w + 2, height: w + 2 }} />
+                </button>
+              ))}
+            </div>
+          )}
+          <button
+            onClick={() => setTool({ ...tool, kind: "eraser" })}
+            className={`rounded-lg px-2.5 py-1.5 text-sm ${tool.kind === "eraser" ? "bg-white ring-2 ring-slate-800" : "hover:bg-white"}`}
+            title="지우개 (그은 선을 통째로 지움)"
+          >
+            🧽 지우개
+          </button>
+          <div className="flex items-center gap-1">
+            <button className="rounded-lg px-2 py-1.5 text-sm hover:bg-white disabled:opacity-30" onClick={undoInk} disabled={!hist.u} title="되돌리기 (Ctrl+Z)">
+              ↶
+            </button>
+            <button className="rounded-lg px-2 py-1.5 text-sm hover:bg-white disabled:opacity-30" onClick={redoInk} disabled={!hist.r} title="다시 하기">
+              ↷
+            </button>
+            <button
+              className="rounded-lg px-2 py-1.5 text-sm hover:bg-white disabled:opacity-30"
+              disabled={!inkRec}
+              onClick={() => confirm("이 쪽의 그림을 모두 지울까요?") && applyStrokes([])}
+              title="이 쪽 모두 지우기"
+            >
+              🗑
+            </button>
+          </div>
+          <label className="flex items-center gap-1 text-xs text-slate-600" title="끄면 펜(스타일러스)·마우스로만 그리고, 손가락으로는 화면을 넘길 수 있어요">
+            <input type="checkbox" checked={fingerDraw} onChange={(e) => setFingerDraw(e.target.checked)} />
+            손가락으로 그리기
+          </label>
+          <button className="rounded-lg bg-emerald-600 px-3 py-1.5 text-sm font-semibold text-white" onClick={() => setPenMode(false)}>
+            완료
+          </button>
+        </div>
+      )}
 
       {/* 하단 바 */}
       <div className={`shrink-0 border-t ${sepia ? "border-[#e6dcc6]" : "border-slate-200"} px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))]`}>
