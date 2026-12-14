@@ -559,6 +559,7 @@ function FocusMode({
     }
   });
   const [peekId, setPeekId] = useState<number | null>(null);
+  const [showJump, setShowJump] = useState(false);
   const showEn = !hideEn || peekId === s.id;
   const toggleHideEn = useCallback(() => {
     setHideEn((v) => {
@@ -692,9 +693,44 @@ function FocusMode({
   return (
     <div className="fixed inset-0 z-50 bg-slate-900 text-white flex flex-col">
       <div className="flex items-center gap-2 p-4 text-sm text-slate-300">
-        <span>
-          {index + 1} / {list.length}
-        </span>
+        <div className="relative">
+          <button
+            onClick={() => setShowJump((v) => !v)}
+            className="rounded-full bg-slate-800 hover:bg-slate-700 px-3 py-1.5 font-semibold tabular-nums text-white"
+            title="문장 골라서 바로 가기"
+            aria-expanded={showJump}
+          >
+            {index + 1} / {list.length} <span className="text-slate-400 text-xs">▾</span>
+          </button>
+          {showJump && (
+            <>
+              <div className="fixed inset-0 z-10" onClick={() => setShowJump(false)} />
+              <div className="absolute left-0 top-11 z-20 w-[min(22rem,calc(100vw-2rem))] max-h-[70vh] overflow-y-auto rounded-2xl bg-white p-2 text-slate-800 shadow-xl">
+                <div className="px-2 py-1.5 text-xs text-slate-500">문장을 골라 바로 이동해요</div>
+                {list.map((it, i) => {
+                  const done = (prog[it.id]?.read_count ?? 0) >= target;
+                  return (
+                    <button
+                      key={it.id}
+                      onClick={() => {
+                        setShowJump(false);
+                        go(i);
+                      }}
+                      className={`w-full flex items-start gap-2 rounded-lg px-2 py-2 text-left text-sm ${i === index ? "bg-emerald-50 ring-1 ring-emerald-300" : "hover:bg-slate-50"}`}
+                    >
+                      <span className={`shrink-0 w-7 text-right tabular-nums font-semibold ${i === index ? "text-emerald-700" : "text-slate-400"}`}>{i + 1}</span>
+                      <span className="flex-1 min-w-0">
+                        <span className="block truncate">{hideEn && i !== index ? (it.ko ?? `No. ${it.no}`) : it.en}</span>
+                        <span className="block text-[11px] text-slate-400">No. {it.no}</span>
+                      </span>
+                      <span className="shrink-0 text-xs">{done ? "✅" : `${prog[it.id]?.read_count ?? 0}/${target}`}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
         <button
           onClick={toggleHideEn}
           aria-pressed={hideEn}
