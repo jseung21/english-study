@@ -43,6 +43,9 @@ export default function SpeakTest({
   rate,
   onClose,
   onSaved,
+  alreadyDone,
+  onCompleted,
+  onNextDay,
 }: {
   day: number;
   dayTitle: string;
@@ -50,6 +53,9 @@ export default function SpeakTest({
   rate: number;
   onClose: () => void;
   onSaved: (r: TestResult) => void;
+  alreadyDone?: boolean;
+  onCompleted?: (day: number, completedAt: string) => void;
+  onNextDay?: () => void;
 }) {
   const all = useMemo(() => buildItems(sentences), [sentences]);
   const [phase, setPhase] = useState<Phase>("setup");
@@ -61,6 +67,7 @@ export default function SpeakTest({
   const [saving, setSaving] = useState(false);
   const [retry, setRetry] = useState(false); // 틀린 문제 재도전은 기록하지 않음
   const recognizable = canRecognize();
+  const [justCompleted, setJustCompleted] = useState(false);
 
   useEffect(() => () => stopSpeaking(), []);
 
@@ -93,9 +100,21 @@ export default function SpeakTest({
       .insert({ day, total: results.length, passed, threshold, details: results })
       .select("id,day,total,passed,threshold,created_at")
       .single()
-      .then(({ data, error }) => {
-        if (error) alert("테스트 결과 저장 실패: " + error.message);
-        else onSaved(data as TestResult);
+      .then(async ({ data, error }) => {
+        if (error) return alert("테스트 결과 저장 실패: " + error.message);
+        const saved = data as TestResult;
+        onSaved(saved);
+        // 전체 문항을 100% 통과하면 이 회차 학습완료
+        if (items.length === all.length && passed === results.length && !alreadyDone) {
+          const { data: d, error: e2 } = await supabase()
+            .from("speak_day_done")
+            .upsert({ day, test_id: saved.id }, { onConflict: "user_id,day", ignoreDuplicates: true })
+            .select("completed_at")
+            .maybeSingle();
+          if (e2) return alert("학습완료 저장 실패: " + e2.message);
+          setJustCompleted(true);
+          onCompleted?.(day, (d as { completed_at?: string } | null)?.completed_at ?? new Date().toISOString());
+        }
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase]);
@@ -134,6 +153,9 @@ export default function SpeakTest({
             <div>
               <div className="text-5xl mb-3">📝</div>
               <h2 className="text-2xl font-bold">한국어를 보고 영어로 말해 보세요</h2>
+              <p className="mt-2 text-sm font-semibold text-amber-300">
+                {alreadyDone ? "✅ 이미 학습완료한 회차예요" : `🏅 전체 ${all.length}문항을 모두 통과하면 이 회차가 학습완료돼요`}
+              </p>
               <p className="text-slate-300 mt-2 text-sm leading-relaxed">
                 이 일차의 문장 {all.length}개가 무작위 순서로 나와요. 🎤 버튼을 누르고 영어로 말하면 발음을 듣고 일치율이 기준 이상이면 통과예요. 문항마다 {MAX_ATTEMPTS}번까지 시도할 수 있어요.
               </p>
@@ -224,6 +246,20 @@ export default function SpeakTest({
                     ))}
                 </ul>
               </div>
+            )}
+            {justCompleted && (
+              <div className="rounded-2xl bg-amber-400/15 ring-1 ring-amber-300/40 p-5 text-center">
+                <div className="text-2xl font-bold text-amber-200">🏅 {day}일차 학습완료!</div>
+                <p className="mt-1 text-sm text-amber-100/80">모든 문장을 통과했어요. 다음에 ‘소리내어 말하기’를 열면 다음 회차부터 시작해요.</p>
+                {onNextDay && (
+                  <button className="mt-4 w-full rounded-xl bg-amber-400 py-3 font-bold text-slate-900" onClick={onNextDay}>
+                    다음 회차로 가기 →
+                  </button>
+                )}
+              </div>
+            )}
+            {!justCompleted && !retry && !alreadyDone && passedCount === results.length && items.length < all.length && (
+              <p className="text-center text-sm text-amber-200">🏅 학습완료는 ‘전체 {all.length}문항’ 테스트를 모두 통과해야 돼요.</p>
             )}
             <div className="grid grid-cols-2 gap-2">
               {results.some((r) => !r.passed) ? (

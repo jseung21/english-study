@@ -37,6 +37,8 @@ export default function SpeakPage() {
     setShowLesson(false);
   }, [day]);
   const [tests, setTests] = useState<Record<number, TestResult[]>>({});
+  const [doneDays, setDoneDays] = useState<Record<number, string>>({}); // 학습완료 회차 → 완료 시각
+  const startedAt = useRef(false);
   const [loading, setLoading] = useState(true);
 
   // 저장된 화면 설정 복원
@@ -81,6 +83,17 @@ export default function SpeakPage() {
       const tm: Record<number, TestResult[]> = {};
       ((t as TestResult[]) ?? []).forEach((r) => (tm[r.day] ??= []).push(r));
       setTests(tm);
+      const { data: dd } = await sb.from("speak_day_done").select("day,completed_at").eq("user_id", uid);
+      const dm: Record<number, string> = {};
+      (dd ?? []).forEach((r) => (dm[r.day] = r.completed_at));
+      setDoneDays(dm);
+      // 메뉴를 열면: 마지막으로 학습완료한 회차의 다음 회차부터 (완료가 없으면 오늘 추천 일차)
+      if (!startedAt.current) {
+        startedAt.current = true;
+        const allDays = ((d as SpeakDay[]) ?? []).map((x) => x.day).filter((x) => (m[x]?.length ?? 0) > 0);
+        const last = Math.max(0, ...Object.keys(dm).map(Number));
+        if (last > 0) setDay(allDays.find((x) => x > last) ?? allDays[allDays.length - 1] ?? last);
+      }
       setLoading(false);
     })();
   }, [uid]);
@@ -97,6 +110,11 @@ export default function SpeakPage() {
   }, [day]);
 
   const dayMeta = days.find((d) => d.day === day);
+  // 다음에 할 회차: 마지막 학습완료 회차의 다음 (문장 있는 회차만). 완료가 없으면 오늘 추천 일차
+  const studyDays = useMemo(() => days.map((x) => x.day).filter((x) => (dayIds[x]?.length ?? 0) > 0), [days, dayIds]);
+  const lastDone = Math.max(0, ...Object.keys(doneDays).map(Number));
+  const nextDay = lastDone > 0 ? (studyDays.find((x) => x > lastDone) ?? lastDone) : recommendedDay;
+  const nextAfter = (d: number) => studyDays.find((x) => x > d) ?? d;
   const maxDay = days.length ? days[days.length - 1].day : 90;
 
   const dayStat = useCallback(
@@ -166,7 +184,12 @@ export default function SpeakPage() {
           </button>
           <button className="text-left" onClick={() => setShowPicker((v) => !v)}>
             <div className="text-xs text-emerald-700 font-semibold">
-              {String(day).padStart(2, "0")} 일차 {day === recommendedDay && <span className="chip ml-1 bg-emerald-100 text-emerald-700">오늘 추천</span>}
+              {String(day).padStart(2, "0")} 일차{" "}
+              {doneDays[day] ? (
+                <span className="chip ml-1 bg-amber-100 text-amber-800">🏅 학습완료 · {formatKo(new Date(doneDays[day]).toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" }))}</span>
+              ) : (
+                day === nextDay && <span className="chip ml-1 bg-emerald-100 text-emerald-700">{lastDone > 0 ? "이어서 학습" : "오늘 추천"}</span>
+              )}
             </div>
             <div className="text-lg font-bold">{dayMeta?.title ?? "-"} ▾</div>
           </button>
@@ -191,8 +214,9 @@ export default function SpeakPage() {
           <div className="mt-4 grid grid-cols-10 gap-1.5">
             {days.map((d) => {
               const s = dayStat(d.day);
-              const bg =
-                s.total && s.done === s.total
+              const bg = doneDays[d.day]
+                ? "bg-amber-400 text-amber-950"
+                : s.total && s.done === s.total
                   ? "bg-emerald-500 text-white"
                   : s.ratio > 0
                     ? "bg-emerald-100 text-emerald-800"
@@ -205,10 +229,12 @@ export default function SpeakPage() {
                     setDay(d.day);
                     setShowPicker(false);
                   }}
-                  className={`aspect-square rounded-md text-xs font-medium ${bg} ${d.day === day ? "ring-2 ring-slate-700" : ""} ${d.day === recommendedDay ? "outline outline-2 outline-amber-400" : ""}`}
+                  className={`aspect-square rounded-md text-xs font-medium ${bg} ${d.day === day ? "ring-2 ring-slate-700" : ""} ${d.day === nextDay ? "outline outline-2 outline-emerald-500" : ""}`}
                 >
                   {d.day}
-                  {tests[d.day]?.[0] && (
+                  {doneDays[d.day] ? (
+                    <span className="block text-[9px] leading-none">🏅</span>
+                  ) : tests[d.day]?.[0] && (
                     <span className="block text-[9px] leading-none">{tests[d.day][0].passed / tests[d.day][0].total >= 0.8 ? "📝✓" : "📝"}</span>
                   )}
                 </button>
@@ -333,6 +359,17 @@ export default function SpeakPage() {
           rate={rate}
           onClose={() => setTesting(false)}
           onSaved={(r) => setTests((t) => ({ ...t, [r.day]: [r, ...(t[r.day] ?? [])] }))}
+          alreadyDone={!!doneDays[day]}
+          onCompleted={(d, at) => setDoneDays((m) => ({ ...m, [d]: at }))}
+          onNextDay={
+            nextAfter(day) !== day
+              ? () => {
+                  setTesting(false);
+                  setDay(nextAfter(day));
+                  window.scrollTo({ top: 0 });
+                }
+              : undefined
+          }
         />
       )}
 
