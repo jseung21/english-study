@@ -549,7 +549,26 @@ function FocusMode({
 }) {
   const s = list[index];
   const count = prog[s.id]?.read_count ?? 0;
-  const [showEn, setShowEn] = useState(true);
+  // 영어 가리기: 켜 두면 모든 문장에서 영어를 가림 (설정은 기기에 저장). 가린 상태에서 눌러 잠깐 보기 가능
+  const [hideEn, setHideEn] = useState(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return localStorage.getItem("focus-hide-en") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [peekId, setPeekId] = useState<number | null>(null);
+  const showEn = !hideEn || peekId === s.id;
+  const toggleHideEn = useCallback(() => {
+    setHideEn((v) => {
+      try {
+        localStorage.setItem("focus-hide-en", v ? "0" : "1");
+      } catch {}
+      return !v;
+    });
+    setPeekId(null);
+  }, []);
   const sc = useSpeechCheck(s.en, () => onBump(s.id, 1));
   const { reset } = sc;
 
@@ -661,10 +680,11 @@ function FocusMode({
       else if (e.key === "ArrowLeft") setIndex(Math.max(0, index - 1));
       else if (e.key === "Escape") onClose();
       else if (e.key.toLowerCase() === "r") speak(s.en, rate);
+      else if (e.key.toLowerCase() === "e") toggleHideEn();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [s, index, list.length, onBump, onClose, setIndex, rate, stopAuto]);
+  }, [s, index, list.length, onBump, onClose, setIndex, rate, stopAuto, toggleHideEn]);
 
   const running = !!auto && auto.phase !== "done";
   const followLeft = auto?.phase === "follow" ? Math.max(0, auto.until - now) : 0;
@@ -675,7 +695,15 @@ function FocusMode({
         <span>
           {index + 1} / {list.length}
         </span>
-        <div className="ml-auto relative">
+        <button
+          onClick={toggleHideEn}
+          aria-pressed={hideEn}
+          title="영어 보이기/숨기기 (E)"
+          className={`ml-auto rounded-full px-4 py-2 font-semibold ${hideEn ? "bg-amber-500 text-slate-900" : "bg-slate-700 text-white hover:bg-slate-600"}`}
+        >
+          {hideEn ? "🙈 영어 숨김" : "👀 영어 보임"}
+        </button>
+        <div className="relative">
           {running ? (
             <button onClick={stopAuto} className="rounded-full bg-rose-600 px-4 py-2 font-semibold text-white">
               ■ 따라하기 멈추기
@@ -738,9 +766,28 @@ function FocusMode({
       </div>
       <div className="flex-1 flex flex-col items-center justify-center px-6 text-center">
         <div className="text-emerald-400 font-semibold mb-4">No. {s.no}</div>
-        <button onClick={() => setShowEn((v) => !v)} className="text-2xl sm:text-4xl font-semibold leading-snug max-w-3xl">
-          {showEn ? s.en : <span className="text-slate-500">(눌러서 영어 보기)</span>}
-        </button>
+        {hideEn ? (
+          <button
+            onClick={() => setPeekId((id) => (id === s.id ? null : s.id))}
+            className={`text-2xl sm:text-4xl font-semibold leading-snug max-w-3xl rounded-2xl px-4 py-2 ${showEn ? "" : "border-2 border-dashed border-slate-600"}`}
+            title={showEn ? "다시 가리기" : "눌러서 잠깐 보기"}
+          >
+            {showEn ? (
+              s.en
+            ) : (
+              <span className="flex flex-col items-center gap-2 text-slate-500">
+                <span className="flex flex-wrap justify-center gap-x-2.5 gap-y-3 py-2">
+                  {s.en.split(/\s+/).map((w, i) => (
+                    <span key={i} className="inline-block h-[0.55em] rounded-full bg-slate-600" style={{ width: `${Math.max(1.2, w.replace(/[^A-Za-z']/g, "").length * 0.55)}em` }} />
+                  ))}
+                </span>
+                <span className="text-sm font-normal">🙈 영어를 가렸어요 · 눌러서 잠깐 보기</span>
+              </span>
+            )}
+          </button>
+        ) : (
+          <div className="text-2xl sm:text-4xl font-semibold leading-snug max-w-3xl">{s.en}</div>
+        )}
         {s.ko && <p className="mt-4 text-slate-300 text-lg">{s.ko}</p>}
         <div className="mt-6 scale-150">
           <Dots count={count} target={target} />
@@ -799,8 +846,8 @@ function FocusMode({
             🎤 말하기
           </button>
         ) : (
-          <button className="rounded-xl bg-slate-700 py-4" onClick={() => setShowEn((v) => !v)}>
-            👀 가리기
+          <button className="rounded-xl bg-slate-700 py-4" onClick={toggleHideEn}>
+            {hideEn ? "👀 영어 보이기" : "🙈 영어 가리기"}
           </button>
         )}
         <button className="rounded-xl bg-slate-700 py-4" onClick={() => go(Math.min(list.length - 1, index + 1))} disabled={index === list.length - 1}>
