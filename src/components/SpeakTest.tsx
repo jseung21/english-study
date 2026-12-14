@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { canRecognize, compareSpeech, listenOnce, speak, stopSpeaking } from "@/lib/speech";
 import type { SpeakSentence } from "@/lib/types";
@@ -68,6 +68,21 @@ export default function SpeakTest({
   const [retry, setRetry] = useState(false); // 틀린 문제 재도전은 기록하지 않음
   const recognizable = canRecognize();
   const [justCompleted, setJustCompleted] = useState(false);
+  // 한 사이클 = 전체 문항 테스트 + 이어서 하는 '틀린 문제만 다시'. 누적으로 모든 문항을 통과하면 학습완료
+  const fullRun = useRef(false);
+  const cumPassed = useRef<Set<string>>(new Set());
+  const fullTestId = useRef<string | null>(null);
+  const [cumCount, setCumCount] = useState(0);
+  const [cycleFull, setCycleFull] = useState(false); // 화면 표시용 (fullRun 과 같은 값)
+  const keyOf = (sentenceId: number, en: string) => `${sentenceId}|${en}`;
+
+  function newCycle(full: boolean) {
+    fullRun.current = full;
+    setCycleFull(full);
+    cumPassed.current = new Set();
+    fullTestId.current = null;
+    setCumCount(0);
+  }
 
   useEffect(() => () => stopSpeaking(), []);
 
@@ -90,9 +105,30 @@ export default function SpeakTest({
     [items.length],
   );
 
-  // 결과 저장
+  async function markCompleteIfDone() {
+    if (!fullRun.current || alreadyDone || cumPassed.current.size < all.length) return;
+    fullRun.current = false; // 한 번만
+    const { data: d, error } = await supabase()
+      .from("speak_day_done")
+      .upsert({ day, test_id: fullTestId.current }, { onConflict: "user_id,day", ignoreDuplicates: true })
+      .select("completed_at")
+      .maybeSingle();
+    if (error) return alert("학습완료 저장 실패: " + error.message);
+    setJustCompleted(true);
+    onCompleted?.(day, (d as { completed_at?: string } | null)?.completed_at ?? new Date().toISOString());
+  }
+
+  // 결과 저장 + 누적 통과 집계
   useEffect(() => {
-    if (phase !== "done" || results.length === 0 || saving || retry) return;
+    if (phase !== "done" || results.length === 0) return;
+    results.filter((r) => r.passed).forEach((r) => cumPassed.current.add(keyOf(r.sentence_id, r.en)));
+    setCumCount(cumPassed.current.size);
+    if (retry) {
+      // 재도전 결과는 기록하지 않지만, 통과한 문항은 이번 사이클 누적에 반영
+      markCompleteIfDone();
+      return;
+    }
+    if (saving) return;
     setSaving(true);
     const passed = results.filter((r) => r.passed).length;
     supabase()
@@ -100,21 +136,12 @@ export default function SpeakTest({
       .insert({ day, total: results.length, passed, threshold, details: results })
       .select("id,day,total,passed,threshold,created_at")
       .single()
-      .then(async ({ data, error }) => {
+      .then(({ data, error }) => {
         if (error) return alert("테스트 결과 저장 실패: " + error.message);
         const saved = data as TestResult;
+        fullTestId.current = saved.id ?? null;
         onSaved(saved);
-        // 전체 문항을 100% 통과하면 이 회차 학습완료
-        if (items.length === all.length && passed === results.length && !alreadyDone) {
-          const { data: d, error: e2 } = await supabase()
-            .from("speak_day_done")
-            .upsert({ day, test_id: saved.id }, { onConflict: "user_id,day", ignoreDuplicates: true })
-            .select("completed_at")
-            .maybeSingle();
-          if (e2) return alert("학습완료 저장 실패: " + e2.message);
-          setJustCompleted(true);
-          onCompleted?.(day, (d as { completed_at?: string } | null)?.completed_at ?? new Date().toISOString());
-        }
+        markCompleteIfDone();
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase]);
@@ -154,7 +181,7 @@ export default function SpeakTest({
               <div className="text-5xl mb-3">📝</div>
               <h2 className="text-2xl font-bold">한국어를 보고 영어로 말해 보세요</h2>
               <p className="mt-2 text-sm font-semibold text-amber-300">
-                {alreadyDone ? "✅ 이미 학습완료한 회차예요" : `🏅 전체 ${all.length}문항을 모두 통과하면 이 회차가 학습완료돼요`}
+                {alreadyDone ? "✅ 이미 학습완료한 회차예요" : `🏅 전체 ${all.length}문항을 모두 통과하면 학습완료 (틀린 문제 재도전 통과도 인정)`}
               </p>
               <p className="text-slate-300 mt-2 text-sm leading-relaxed">
                 이 일차의 문장 {all.length}개가 무작위 순서로 나와요. 🎤 버튼을 누르고 영어로 말하면 발음을 듣고 일치율이 기준 이상이면 통과예요. 문항마다 {MAX_ATTEMPTS}번까지 시도할 수 있어요.
@@ -195,6 +222,9 @@ export default function SpeakTest({
                   className="w-full rounded-xl bg-emerald-600 py-4 text-lg font-bold hover:bg-emerald-500"
                   onClick={() => {
                     const s = shuffle(all);
+                    newCycle(!count || count >= all.length);
+                    setRetry(false);
+                    setSaving(false);
                     start(count ? s.slice(0, count) : s);
                   }}
                 >
@@ -258,15 +288,23 @@ export default function SpeakTest({
                 )}
               </div>
             )}
-            {!justCompleted && !retry && !alreadyDone && passedCount === results.length && items.length < all.length && (
-              <p className="text-center text-sm text-amber-200">🏅 학습완료는 ‘전체 {all.length}문항’ 테스트를 모두 통과해야 돼요.</p>
+            {!justCompleted && !alreadyDone && cycleFull && cumCount < all.length && (
+              <div className="rounded-xl bg-white/5 px-4 py-3 text-center text-sm">
+                <div className="font-semibold text-amber-200">
+                  🏅 이번 사이클 누적 통과 {cumCount} / {all.length}
+                </div>
+                <div className="mt-0.5 text-slate-300">‘틀린 문제만 다시’로 남은 {all.length - cumCount}문항을 통과하면 학습완료예요.</div>
+              </div>
+            )}
+            {!justCompleted && !retry && !alreadyDone && !cycleFull && passedCount === results.length && items.length < all.length && (
+              <p className="text-center text-sm text-amber-200">🏅 학습완료는 ‘전체 {all.length}문항’ 테스트(와 이어지는 재도전)로 모두 통과해야 돼요.</p>
             )}
             <div className="grid grid-cols-2 gap-2">
               {results.some((r) => !r.passed) ? (
                 <button
                   className="rounded-xl bg-amber-500 py-4 font-bold"
                   onClick={() => {
-                    const failed = results.filter((r) => !r.passed).map((r) => items.find((it) => it.en === r.en && it.ko === r.ko)!).filter(Boolean);
+                    const failed = results.filter((r) => !r.passed).map((r) => items.find((it) => it.sentenceId === r.sentence_id && it.en === r.en && it.ko === r.ko)!).filter(Boolean);
                     setRetry(true);
                     start(shuffle(failed));
                   }}
@@ -279,6 +317,7 @@ export default function SpeakTest({
                   onClick={() => {
                     setSaving(false);
                     setRetry(false);
+                    newCycle(true);
                     start(shuffle(all));
                   }}
                 >
