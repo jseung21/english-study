@@ -711,10 +711,7 @@ function FocusMode({
         }
         return;
       }
-      if (e.code === "Space") {
-        e.preventDefault();
-        onBump(s.id, 1);
-      } else if (e.key === "ArrowRight") setIndex(Math.min(list.length - 1, index + 1));
+      if (e.key === "ArrowRight") setIndex(Math.min(list.length - 1, index + 1));
       else if (e.key === "ArrowLeft") setIndex(Math.max(0, index - 1));
       else if (e.key === "Escape") onClose();
       else if (e.key.toLowerCase() === "r") speak(s.en, rate);
@@ -925,9 +922,6 @@ function FocusMode({
         )}
         <button className="rounded-xl bg-slate-700 py-4" onClick={() => go(Math.min(list.length - 1, index + 1))} disabled={index === list.length - 1}>
           다음 ▶
-        </button>
-        <button className="col-span-4 rounded-xl bg-emerald-600 py-5 text-xl font-bold" onClick={() => onBump(s.id, 1)}>
-          소리내어 말했어요 +1 <span className="text-sm font-normal opacity-80">(Space)</span>
         </button>
       </div>
     </div>
