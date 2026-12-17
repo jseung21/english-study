@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMe } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
 import { fetchAll } from "@/lib/fetchAll";
-import { diffDays, formatKo, todaySeoul } from "@/lib/date";
+import { formatKo } from "@/lib/date";
+import { computeSpeakNext, type SpeakActivity } from "@/lib/speakNext";
 import { canRecognize, compareSpeech, listenOnce, speak, speakKo, stopSpeaking } from "@/lib/speech";
 import type { SpeakDay, SpeakProgress, SpeakSentence } from "@/lib/types";
 import SpeakTest, { type TestResult } from "@/components/SpeakTest";
@@ -16,12 +17,11 @@ export default function SpeakPage() {
   const me = useMe();
   const target = me.speak_repeat_target;
   const uid = me.userId;
-  const recommendedDay = Math.min(90, Math.max(1, diffDays(todaySeoul(), me.speak_start_date) + 1));
 
   const [days, setDays] = useState<SpeakDay[]>([]);
   const [dayIds, setDayIds] = useState<Record<number, number[]>>({});
   const [prog, setProg] = useState<ProgMap>({});
-  const [day, setDay] = useState<number>(recommendedDay);
+  const [day, setDay] = useState<number>(1);
   const [sentences, setSentences] = useState<SpeakSentence[]>([]);
   const [showPicker, setShowPicker] = useState(false);
   const [showExplain, setShowExplain] = useState(false);
@@ -87,12 +87,11 @@ export default function SpeakPage() {
       const dm: Record<number, string> = {};
       (dd ?? []).forEach((r) => (dm[r.day] = r.completed_at));
       setDoneDays(dm);
-      // 메뉴를 열면: 마지막으로 학습완료한 회차의 다음 회차부터 (완료가 없으면 오늘 추천 일차)
+      // 메뉴를 열면: 지난번에 학습한 회차의 다음 회차부터 (날짜 수가 아니라 실제 학습 기록 기준)
       if (!startedAt.current) {
         startedAt.current = true;
         const allDays = ((d as SpeakDay[]) ?? []).map((x) => x.day).filter((x) => (m[x]?.length ?? 0) > 0);
-        const last = Math.max(0, ...Object.keys(dm).map(Number));
-        if (last > 0) setDay(allDays.find((x) => x > last) ?? allDays[allDays.length - 1] ?? last);
+        setDay(computeSpeakNext(allDays, collectActs(m, pm, tm, dm)).day);
       }
       setLoading(false);
     })();
@@ -110,10 +109,10 @@ export default function SpeakPage() {
   }, [day]);
 
   const dayMeta = days.find((d) => d.day === day);
-  // 다음에 할 회차: 마지막 학습완료 회차의 다음 (문장 있는 회차만). 완료가 없으면 오늘 추천 일차
+  // 다음에 할 회차: 지난번에 학습한 회차의 다음 (오늘 하던 회차는 이어서). 문장 있는 회차만
   const studyDays = useMemo(() => days.map((x) => x.day).filter((x) => (dayIds[x]?.length ?? 0) > 0), [days, dayIds]);
-  const lastDone = Math.max(0, ...Object.keys(doneDays).map(Number));
-  const nextDay = lastDone > 0 ? (studyDays.find((x) => x > lastDone) ?? lastDone) : recommendedDay;
+  const next = useMemo(() => computeSpeakNext(studyDays, collectActs(dayIds, prog, tests, doneDays)), [studyDays, dayIds, prog, tests, doneDays]);
+  const nextDay = next.day;
   const nextAfter = (d: number) => studyDays.find((x) => x > d) ?? d;
   const maxDay = days.length ? days[days.length - 1].day : 90;
 
@@ -141,8 +140,9 @@ export default function SpeakPage() {
   async function bump(id: number, delta: number) {
     const cur = prog[id]?.read_count ?? 0;
     if (delta < 0 && cur === 0) return;
-    // 낙관적 업데이트
-    setProg((p) => ({ ...p, [id]: { ...(p[id] ?? { sentence_id: id, starred: false, last_read_at: null }), read_count: Math.max(0, cur + delta) } }));
+    // 낙관적 업데이트 (말한 시각도 갱신해 '오늘 하던 회차' 판단에 반영)
+    const stamp = delta > 0 ? { last_read_at: new Date().toISOString() } : {};
+    setProg((p) => ({ ...p, [id]: { ...(p[id] ?? { sentence_id: id, starred: false, last_read_at: null }), ...stamp, read_count: Math.max(0, cur + delta) } }));
     const { data, error } = await supabase().rpc("speak_increment", { p_sentence: id, p_delta: delta });
     if (error) {
       setProg((p) => ({ ...p, [id]: { ...p[id], read_count: cur } }));
@@ -188,7 +188,7 @@ export default function SpeakPage() {
               {doneDays[day] ? (
                 <span className="chip ml-1 bg-amber-100 text-amber-800">🏅 학습완료 · {formatKo(new Date(doneDays[day]).toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" }))}</span>
               ) : (
-                day === nextDay && <span className="chip ml-1 bg-emerald-100 text-emerald-700">{lastDone > 0 ? "이어서 학습" : "오늘 추천"}</span>
+                day === nextDay && <span className="chip ml-1 bg-emerald-100 text-emerald-700">{next.mode === "start" ? "처음 시작" : next.mode === "next" ? "다음 회차" : "이어서 학습"}</span>
               )}
             </div>
             <div className="text-lg font-bold">{dayMeta?.title ?? "-"} ▾</div>
@@ -390,6 +390,25 @@ export default function SpeakPage() {
       )}
     </div>
   );
+}
+
+/** 학습 기록(문장 말하기·테스트·학습완료)을 회차별 활동 목록으로 */
+function collectActs(
+  dayIds: Record<number, number[]>,
+  prog: ProgMap,
+  tests: Record<number, TestResult[]>,
+  done: Record<number, string>,
+): SpeakActivity[] {
+  const acts: SpeakActivity[] = [];
+  Object.entries(dayIds).forEach(([d, ids]) =>
+    ids.forEach((id) => {
+      const p = prog[id];
+      if (p && p.read_count > 0) acts.push({ day: Number(d), at: p.last_read_at });
+    }),
+  );
+  Object.values(tests).forEach((list) => list.forEach((t) => acts.push({ day: t.day, at: t.created_at })));
+  Object.entries(done).forEach(([d, at]) => acts.push({ day: Number(d), at }));
+  return acts;
 }
 
 function Toggle({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {

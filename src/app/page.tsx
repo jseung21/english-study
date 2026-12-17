@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useMe } from "@/lib/auth";
 import { supabase } from "@/lib/supabase";
-import { addDays, diffDays, formatKo, streak, todaySeoul } from "@/lib/date";
+import { addDays, formatKo, streak, todaySeoul } from "@/lib/date";
+import { loadSpeakNext } from "@/lib/speakNext";
 import type { FamilyRow } from "@/lib/types";
 
 type DayActivity = { speak: number; reading: number; diary: boolean };
@@ -20,7 +21,13 @@ export default function Dashboard() {
   const uid = me.userId;
   const [since, setSince] = useState(() => addDays(today, -83));
   const needSince = useCallback((d: string) => setSince((cur) => (d < cur ? d : cur)), []);
-  const currentDay = Math.min(90, Math.max(1, diffDays(today, me.speak_start_date) + 1));
+  // 다음에 할 회차: 날짜 수가 아니라 지난번 학습한 회차 기준
+  const [currentDay, setCurrentDay] = useState<number | null>(null);
+  useEffect(() => {
+    loadSpeakNext(uid)
+      .then((n) => setCurrentDay(n.day))
+      .catch(() => setCurrentDay(1));
+  }, [uid]);
 
   useEffect(() => {
     const sb = supabase();
@@ -54,6 +61,7 @@ export default function Dashboard() {
   }, [since, uid]);
 
   useEffect(() => {
+    if (currentDay === null) return;
     const sb = supabase();
     (async () => {
       const [{ data: day }, { data: sents }] = await Promise.all([
@@ -93,7 +101,7 @@ export default function Dashboard() {
         <Link href="/speak" className="card p-5 hover:border-emerald-300 transition">
           <div className="flex items-center justify-between">
             <span className="text-2xl">🗣️</span>
-            <span className="chip">Day {currentDay} / 90</span>
+            <span className="chip">{currentDay === null ? "…" : `Day ${currentDay} / 90`}</span>
           </div>
           <h2 className="font-bold mt-3">5000번 소리내어 말하기</h2>
           <p className="text-sm text-slate-500 mt-1 line-clamp-1">{dayInfo?.title ?? "오늘의 일차 문장"}</p>
