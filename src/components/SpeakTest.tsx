@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { canRecognize, compareSpeech, listenOnce, speak, stopSpeaking } from "@/lib/speech";
+import { canRecognize, compareSpeech, listenForSentence, speak, stopSpeaking } from "@/lib/speech";
 import type { SpeakSentence } from "@/lib/types";
 
 export type TestItem = { sentenceId: number; no: number; ko: string; en: string };
@@ -362,6 +362,10 @@ function QuestionCard({
   const [state, setState] = useState<"ask" | "pass" | "fail">("ask");
   const [reveal, setReveal] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const listenCtl = useRef<AbortController | null>(null);
+
+  // 문항을 벗어나면 마이크도 끈다
+  useEffect(() => () => listenCtl.current?.abort(), []);
 
   const detail = (passed: boolean): TestDetail => ({
     sentence_id: item.sentenceId,
@@ -378,8 +382,11 @@ function QuestionCard({
     setErr(null);
     stopSpeaking();
     setListening(true);
+    const ctl = new AbortController();
+    listenCtl.current = ctl;
     try {
-      const alts = await listenOnce();
+      const alts = await listenForSentence(item.en, ctl.signal);
+      if (!alts) return; // 취소됨
       const n = attempts + 1;
       setAttempts(n);
       if (!alts.length) {
@@ -399,6 +406,12 @@ function QuestionCard({
       setErr((e as Error).message);
     }
     setListening(false);
+  }
+
+  function giveUp() {
+    listenCtl.current?.abort(); // 정답 읽는 소리가 녹음되지 않게
+    setListening(false);
+    setState("fail");
   }
 
   useEffect(() => {
@@ -455,7 +468,7 @@ function QuestionCard({
               >
                 {listening ? "🎤 듣는 중… 말해 보세요" : attempts ? "🎤 다시 말하기" : "🎤 영어로 말하기"}
               </button>
-              <button className="w-full rounded-xl bg-slate-700 py-3 text-sm" onClick={() => setState("fail")}>
+              <button className="w-full rounded-xl bg-slate-700 py-3 text-sm" onClick={giveUp}>
                 모르겠어요 (정답 보기)
               </button>
             </>
