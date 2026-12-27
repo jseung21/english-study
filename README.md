@@ -44,6 +44,8 @@ supabase/migrations DB 스키마
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase 프로젝트 URL |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Supabase publishable 키 |
 | `AI_MODEL` | 일기 첨삭·단어 뜻 모델 (기본 `google/gemini-2.5-flash-lite`, AI Gateway 무료 등급의 월 $5 크레딧으로 사용). 실패하거나 늦으면 `openai/gpt-4o-mini`가 대신함 (`src/lib/askModel.ts`) |
+| `OPENAI_API_KEY` | (선택) OpenAI API 키. 등록하면 일기 첨삭에 `gpt-6.1-terra`를 먼저 쓰고, 실패하면 위 모델로 넘어감. 비용은 OpenAI 계정으로 청구 |
+| `OPENAI_MODEL` | (선택) 일기 첨삭용 OpenAI 모델 (기본 `gpt-6.1-terra`). `reasoning.effort: none`을 지원하는 모델 권장 |
 
 로컬 개발: `.env.local`에 위 값을 넣고 `npm install && npm run dev`.
 

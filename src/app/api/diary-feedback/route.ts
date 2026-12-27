@@ -53,6 +53,7 @@ export async function POST(req: Request) {
       keys: ["corrected", "overall"],
       ok: feedbackLooksValid,
       timeoutMs: 20_000,
+      premium: true,
     });
     const feedback: DiaryFeedback = normalizeFeedback(raw, entry.content);
     if (!feedback.overall && feedback.corrections.length === 0 && feedback.corrected === entry.content && feedback.score === 0) {
