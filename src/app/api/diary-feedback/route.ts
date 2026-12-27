@@ -1,10 +1,10 @@
 import { createClient } from "@supabase/supabase-js";
-import { generateText } from "ai";
-import { extractJson, findObjectWith } from "@/lib/aiJson";
+import { askForJson, isTimeout } from "@/lib/askModel";
 import type { DiaryFeedback } from "@/lib/types";
 import { feedbackLooksValid, normalizeFeedback } from "@/lib/normalizeFeedback";
 
-export const maxDuration = 120;
+// 모델 하나당 최대 20초 × 2(기본·예비) + 여유
+export const maxDuration = 60;
 
 const SYSTEM = `You are a kind, encouraging English writing tutor for a Korean family (adults and children).
 Correct the student's English diary.
@@ -46,26 +46,14 @@ export async function POST(req: Request) {
   if (entry.content.length > 6000) return Response.json({ error: "일기가 너무 깁니다 (6000자 이하)." }, { status: 400 });
 
   try {
-    // 무료 모델은 가끔 형식을 어기므로 한 번 더 시도하고, 그래도 부족하면 정리해서 사용
-    let raw: unknown = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const { text } = await generateText({
-          model: process.env.AI_MODEL || "nvidia/nemotron-3.5-lightning-free",
-          system: SYSTEM,
-          prompt: `Title: ${entry.title ?? "(none)"}\n\nDiary:\n${entry.content}`,
-          maxRetries: 1,
-        });
-        raw = findObjectWith(extractJson(text), "corrected") ?? findObjectWith(extractJson(text), "overall");
-        if (!raw) console.warn("diary-feedback: no JSON in output", text.slice(0, 300));
-      } catch (e) {
-        if (attempt === 1 || /customer_verification_required|credit card|free tier|top-up|RestrictedModels/i.test(String(e))) throw e;
-        console.warn("diary-feedback retry after error", (e as Error).message);
-        continue;
-      }
-      if (feedbackLooksValid(raw)) break;
-      console.warn("diary-feedback: malformed output, attempt", attempt + 1);
-    }
+    const raw = await askForJson({
+      tag: "diary-feedback",
+      system: SYSTEM,
+      prompt: `Title: ${entry.title ?? "(none)"}\n\nDiary:\n${entry.content}`,
+      keys: ["corrected", "overall"],
+      ok: feedbackLooksValid,
+      timeoutMs: 20_000,
+    });
     const feedback: DiaryFeedback = normalizeFeedback(raw, entry.content);
     if (!feedback.overall && feedback.corrections.length === 0 && feedback.corrected === entry.content && feedback.score === 0) {
       return Response.json({ error: "AI가 올바른 첨삭 결과를 만들지 못했어요. 잠시 후 다시 시도해 주세요." }, { status: 502 });
@@ -75,6 +63,7 @@ export async function POST(req: Request) {
     return Response.json({ feedback });
   } catch (e) {
     console.error("diary-feedback error", e);
+    if (isTimeout(e)) return Response.json({ error: "AI 응답이 너무 늦어요. 일기는 저장되어 있으니 잠시 후 다시 시도해 주세요." }, { status: 504 });
     const msg = (e as Error).message ?? "";
     const hint = /customer_verification_required|credit card|free tier|top-up|RestrictedModels/i.test(msg + String((e as { cause?: unknown }).cause ?? ""))
       ? " (AI 사용 설정이 아직 안 되어 있어요. 관리자: Vercel 대시보드 → AI Gateway에서 결제 카드 등록과 크레딧 충전이 필요합니다)"

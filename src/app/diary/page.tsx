@@ -116,8 +116,9 @@ export default function DiaryPage() {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${s.session?.access_token}` },
         body: JSON.stringify({ entryId: saved.id }),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error ?? "첨삭 실패");
+      // 서버가 강제로 끊기면 JSON 이 아닌 응답이 올 수 있다
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json?.feedback) throw new Error(json?.error ?? "AI 첨삭을 받지 못했어요. 일기는 저장되어 있으니 잠시 후 다시 시도해 주세요.");
       setEntry((e) => (e ? { ...e, feedback: json.feedback, feedback_at: new Date().toISOString() } : e));
       loadMonth();
     } catch (e) {
@@ -247,7 +248,7 @@ export default function DiaryPage() {
                 {saving ? "저장 중…" : dirty ? "저장" : "저장됨"}
               </button>
               <button className="btn-primary bg-amber-500 hover:bg-amber-600" onClick={askAI} disabled={aiBusy}>
-                {aiBusy ? "첨삭 중… (10~20초)" : "🤖 AI 첨삭 받기"}
+                {aiBusy ? "첨삭 중… 잠시만요" : "🤖 AI 첨삭 받기"}
               </button>
             </div>
           </div>

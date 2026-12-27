@@ -43,7 +43,7 @@ supabase/migrations DB 스키마
 | --- | --- |
 | `NEXT_PUBLIC_SUPABASE_URL` | Supabase 프로젝트 URL |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | Supabase publishable 키 |
-| `AI_MODEL` | 일기 첨삭·단어 뜻 모델 (기본 `nvidia/nemotron-3.5-lightning-free`, 무료 등급. 크레딧 충전 시 `anthropic/claude-haiku-5.5` 권장) |
+| `AI_MODEL` | 일기 첨삭·단어 뜻 모델 (기본 `google/gemini-2.5-flash-lite`, AI Gateway 무료 등급의 월 $5 크레딧으로 사용). 실패하거나 늦으면 `openai/gpt-4o-mini`가 대신함 (`src/lib/askModel.ts`) |
 
 로컬 개발: `.env.local`에 위 값을 넣고 `npm install && npm run dev`.
 

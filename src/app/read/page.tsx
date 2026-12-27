@@ -797,8 +797,8 @@ function WordSheet({
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${s.session?.access_token}` },
         body: JSON.stringify({ word: sel.word, sentence: sel.sentence }),
       });
-      const j = await res.json();
-      if (!res.ok) throw new Error(j.error ?? "실패");
+      const j = await res.json().catch(() => null);
+      if (!res.ok || !j) throw new Error(j?.error ?? "뜻을 가져오지 못했어요. 다시 눌러 주세요.");
       defCache.set(key, j);
       setDef(j);
       meaningTouched.current = true;
