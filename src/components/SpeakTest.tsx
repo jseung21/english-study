@@ -184,7 +184,7 @@ export default function SpeakTest({
                 {alreadyDone ? "✅ 이미 학습완료한 회차예요" : `🏅 전체 ${all.length}문항을 모두 통과하면 학습완료 (틀린 문제 재도전 통과도 인정)`}
               </p>
               <p className="text-slate-300 mt-2 text-sm leading-relaxed">
-                이 일차의 문장 {all.length}개가 무작위 순서로 나와요. 🎤 버튼을 누르고 영어로 말하면 발음을 듣고 일치율이 기준 이상이면 통과예요. 문항마다 {MAX_ATTEMPTS}번까지 시도할 수 있어요.
+                이 일차의 문장 {all.length}개가 무작위 순서로 나와요. 🎤 버튼을 누르고 영어로 말하면 발음을 듣고 일치율이 기준 이상이면 통과예요. 문항마다 {MAX_ATTEMPTS}번까지 시도할 수 있어요. 영어 문장은 단어 수만큼 칸으로 보이고, 막히면 💡 힌트를 볼 수 있어요.
               </p>
               {!recognizable && (
                 <p className="mt-3 text-amber-300 text-sm">
@@ -343,6 +343,53 @@ function Choice({ on, onClick, children }: { on: boolean; onClick: () => void; c
   );
 }
 
+/** 단어에서 앞뒤 문장부호를 떼어 낸다. "(that)" → ["(", "that", ")"] */
+function splitWord(token: string): [string, string, string] {
+  const m = token.match(/^([^\p{L}\p{N}]*)(.*?)([^\p{L}\p{N}]*)$/u);
+  return m ? [m[1], m[2], m[3]] : ["", token, ""];
+}
+
+/** 힌트 단계: 1 = 모든 단어의 첫 글자, 2 = 짝수 번째 단어 공개. 두 단어 이하는 2단계가 곧 정답이라 1단계까지만 */
+function maxHint(en: string): number {
+  return en.split(/\s+/).filter((w) => splitWord(w)[1]).length > 2 ? 2 : 1;
+}
+
+/** 영어 문장을 단어별 칸(실루엣)으로 보여 준다. 칸 너비는 실제 단어 길이와 같고, 맞힌 단어와 힌트만 글자가 보인다 */
+function Silhouette({ en, hint, matched }: { en: string; hint: number; matched?: boolean[] }) {
+  // compareSpeech의 marks와 순서가 같도록 똑같이 공백으로 나눈다
+  const tokens = en.split(/\s+/).filter(Boolean).map(splitWord);
+  const total = tokens.filter(([, core]) => core).length;
+  return (
+    <div className="mt-6">
+      <span className="rounded-full bg-white/10 px-3 py-1 text-xs font-semibold text-slate-200">{total}단어</span>
+      <div className="mt-3 flex flex-wrap items-center justify-center gap-x-2 gap-y-2 text-lg sm:text-2xl font-medium">
+        {tokens.map(([lead, core, trail], i) => {
+          if (!core) return <span key={i} className="text-slate-400">{lead}</span>;
+          const ok = matched?.[i];
+          const byHint = hint >= 2 && i % 2 === 1;
+          const letters = Array.from(core);
+          return (
+            <span key={i} className="inline-flex items-center text-slate-400">
+              {lead}
+              <span className={`rounded-md px-1.5 py-0.5 ${ok ? "bg-emerald-500/20 text-emerald-200" : byHint ? "bg-amber-400/20 text-amber-200" : "bg-slate-600 text-amber-200"}`}>
+                {ok || byHint ? (
+                  core
+                ) : (
+                  <>
+                    <span className={hint >= 1 ? "" : "invisible"}>{letters[0]}</span>
+                    <span className="invisible">{letters.slice(1).join("")}</span>
+                  </>
+                )}
+              </span>
+              {trail}
+            </span>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function QuestionCard({
   item,
   threshold,
@@ -361,6 +408,7 @@ function QuestionCard({
   const [best, setBest] = useState<{ score: number; heard: string; marks: { word: string; ok: boolean }[] } | null>(null);
   const [state, setState] = useState<"ask" | "pass" | "fail">("ask");
   const [reveal, setReveal] = useState(false);
+  const [hint, setHint] = useState(0);
   const [err, setErr] = useState<string | null>(null);
   const listenCtl = useRef<AbortController | null>(null);
 
@@ -419,24 +467,37 @@ function QuestionCard({
   }, [state, item.en, rate]);
 
   const showAnswer = state !== "ask" || reveal;
+  const hintMax = maxHint(item.en);
+  const hintButton = (
+    <button
+      className="w-full rounded-xl bg-amber-400/20 py-3 text-sm font-semibold text-amber-200 disabled:bg-slate-800 disabled:text-slate-500"
+      disabled={hint >= hintMax}
+      onClick={() => setHint((h) => Math.min(h + 1, hintMax))}
+    >
+      {hint >= hintMax ? "힌트를 모두 봤어요" : hint ? "💡 힌트 더 보기" : "💡 힌트 보기"}
+    </button>
+  );
 
   return (
-    <div className="flex-1 flex flex-col">
-      <div className="flex-1 flex flex-col items-center justify-center px-6 text-center">
+    <div className="flex-1 min-h-0 flex flex-col">
+      {/* 작은 화면에서 긴 문장이면 이 영역만 스크롤되고 아래 버튼은 항상 보인다 */}
+      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center [justify-content:safe_center] px-6 py-2 text-center">
         <div className="text-xs text-slate-400 mb-3">No. {item.no}</div>
         <div className="text-2xl sm:text-4xl font-semibold leading-snug max-w-3xl">{item.ko}</div>
+        {!showAnswer && <Silhouette en={item.en} hint={hint} matched={best?.marks.map((m) => m.ok)} />}
 
-        <div className="mt-8 min-h-28 w-full max-w-2xl">
+        <div className={`${showAnswer ? "mt-8" : "mt-5"} min-h-28 w-full max-w-2xl`}>
           {state === "pass" && <div className="text-3xl font-bold text-emerald-400 mb-2">⭕ 통과!</div>}
           {state === "fail" && <div className="text-3xl font-bold text-rose-400 mb-2">❌ 아쉬워요</div>}
           {best && (
             <div className="text-lg">
               <span className={`font-bold mr-2 ${best.score >= threshold ? "text-emerald-400" : "text-amber-400"}`}>{best.score}%</span>
-              {best.marks.map((m, i) => (
-                <span key={i} className={m.ok ? "text-white" : "text-rose-400 underline decoration-wavy"}>
-                  {showAnswer ? m.word : m.ok ? m.word : "____"}{" "}
-                </span>
-              ))}
+              {showAnswer &&
+                best.marks.map((m, i) => (
+                  <span key={i} className={m.ok ? "text-white" : "text-rose-400 underline decoration-wavy"}>
+                    {m.word}{" "}
+                  </span>
+                ))}
               <div className="text-xs text-slate-400 mt-1">인식: “{best.heard}”</div>
             </div>
           )}
@@ -468,14 +529,20 @@ function QuestionCard({
               >
                 {listening ? "🎤 듣는 중… 말해 보세요" : attempts ? "🎤 다시 말하기" : "🎤 영어로 말하기"}
               </button>
-              <button className="w-full rounded-xl bg-slate-700 py-3 text-sm" onClick={giveUp}>
-                모르겠어요 (정답 보기)
-              </button>
+              <div className="grid grid-cols-2 gap-2">
+                {hintButton}
+                <button className="w-full rounded-xl bg-slate-700 py-3 text-sm" onClick={giveUp}>
+                  모르겠어요 (정답 보기)
+                </button>
+              </div>
             </>
           ) : !reveal ? (
-            <button className="w-full rounded-2xl bg-emerald-600 py-6 text-xl font-bold" onClick={() => setReveal(true)}>
-              소리내어 말한 뒤 정답 확인
-            </button>
+            <>
+              <button className="w-full rounded-2xl bg-emerald-600 py-6 text-xl font-bold" onClick={() => setReveal(true)}>
+                소리내어 말한 뒤 정답 확인
+              </button>
+              {hintButton}
+            </>
           ) : (
             <div className="grid grid-cols-2 gap-2">
               <button className="rounded-2xl bg-rose-600 py-5 text-lg font-bold" onClick={() => onDone(detail(false))}>
