@@ -130,3 +130,35 @@ export type FamilyRow = {
   books_done: number;
   reading_minutes_7d: number;
 };
+
+export type Editorial = {
+  id: string;
+  url: string | null;
+  title: string;
+  source: string | null;
+  published_on: string | null;
+  body: string;
+  created_at: string;
+};
+
+export type EditorialTopic = {
+  id: string;
+  editorial_id: string;
+  no: number;
+  question: string;
+  hint: string | null;
+};
+
+export type EditorialOpinion = {
+  id: string;
+  topic_id: string;
+  user_id: string;
+  content: string;
+  questions: string[] | null;
+  updated_at: string;
+};
+
+/** 아직 올리지 않은 내 글 (본인만 볼 수 있음) */
+export type EditorialDraft = { topic_id: string; content: string; updated_at: string };
+
+export type EditorialSubmission = { editorial_id: string; topic_id: string; user_id: string };

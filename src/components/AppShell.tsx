@@ -8,11 +8,14 @@ import Login from "./Login";
 
 type NavItem = { href: string; label: string; short?: string; icon: string };
 
+const EDITORIALS: NavItem = { href: "/editorials", label: "사설 토론", short: "토론", icon: "📰" };
+
 const MEMBER_NAV: NavItem[] = [
   { href: "/", label: "홈", icon: "🏠" },
   { href: "/speak", label: "소리내어 말하기", short: "말하기", icon: "🗣️" },
   { href: "/books", label: "영어책 읽기", short: "책읽기", icon: "📚" },
   { href: "/diary", label: "영어 일기", short: "일기", icon: "✍️" },
+  EDITORIALS,
   { href: "/settings", label: "설정", icon: "⚙️" },
 ];
 
@@ -20,7 +23,8 @@ const ADMIN_MENU: NavItem[] = [
   { href: "/admin", label: "진행 대시보드", short: "대시보드", icon: "📊" },
   { href: "/admin/users", label: "사용자별 보기", short: "사용자별", icon: "👥" },
 ];
-const ADMIN_NAV: NavItem[] = [...ADMIN_MENU, { href: "/settings", label: "설정", icon: "⚙️" }];
+// 관리 전용 계정은 학습 메뉴가 없으므로 사설 등록 화면을 관리 메뉴에서 연다
+const ADMIN_NAV: NavItem[] = [...ADMIN_MENU, EDITORIALS, { href: "/settings", label: "설정", icon: "⚙️" }];
 
 const MEMBER_ONLY = ["/speak", "/books", "/diary", "/read"];
 
@@ -54,8 +58,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
   const isActive = (href: string) =>
     href === "/" || href === "/admin" ? pathname === href : pathname.startsWith(href);
 
-  const learnLinks = isAdmin ? [] : MEMBER_NAV.slice(0, 4);
-  const adminLinks = canAdmin ? ADMIN_MENU : [];
+  const learnLinks = isAdmin ? [] : MEMBER_NAV.slice(0, -1); // 설정은 아래쪽에 따로
+  const adminLinks = isAdmin ? [...ADMIN_MENU, EDITORIALS] : canAdmin ? ADMIN_MENU : [];
 
   /** 왼쪽 메뉴 (PC 사이드바·모바일 서랍 공용). compact = 아이콘 위주 좁은 모양 */
   const renderMenu = (compact: boolean, onNavigate?: () => void) => {
@@ -173,7 +177,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
       {/* 모바일 아래 탭 (자주 쓰는 메뉴 바로가기) */}
       <nav
-        className={`md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid pb-[env(safe-area-inset-bottom)] ${isAdmin ? "grid-cols-3" : "grid-cols-5"}`}
+        className={`md:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 grid pb-[env(safe-area-inset-bottom)] ${isAdmin ? "grid-cols-4" : "grid-cols-6"}`}
       >
         {nav.map((n) => (
           <Link
